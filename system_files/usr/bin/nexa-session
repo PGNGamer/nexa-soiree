@@ -6,4 +6,7 @@ if [ -e /proc/driver/nvidia/version ]; then
     args+=(--unsupported-gpu)
     export GBM_BACKEND=nvidia-drm __GLX_VENDOR_LIBRARY_NAME=nvidia LIBVA_DRIVER_NAME=nvidia
 fi
+# If there is no driver for the graphics chip, draw with the processor. Slow,
+# but better than a black screen. A working driver is always preferred.
+export WLR_RENDERER_ALLOW_SOFTWARE=1
 exec sway "${args[@]}"

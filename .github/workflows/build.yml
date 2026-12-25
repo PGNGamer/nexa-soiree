@@ -64,6 +64,10 @@ jobs:
         run: |
           echo "$TOKEN" | sudo podman login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           sudo podman push "$IMAGE"
+      - name: Let the installer builder work on Ubuntu 26.04
+        if: inputs.installer
+        # Ubuntu's rule for bwrap blocks the mounts that image-builder needs
+        run: sudo apparmor_parser -R /etc/apparmor.d/bwrap-userns-restrict || true
       - name: Make the USB installer
         if: inputs.installer
         run: |
@@ -89,3 +93,28 @@ jobs:
           path: done
           compression-level: 0
           retention-days: 7
+      - name: Start it in a virtual PC
+        id: boot
+        if: inputs.installer && matrix.gpu == 'standard'
+        continue-on-error: true
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq qemu-system-x86 qemu-utils ovmf imagemagick
+          sudo chmod 666 /dev/kvm
+          rm -rf output; mkdir -p output
+          sudo podman run --rm --privileged --security-opt label=type:unconfined_t \
+            -v ./output:/output -v /var/lib/containers/storage:/var/lib/containers/storage \
+            ghcr.io/osbuild/image-builder-cli:latest build --output-dir /output \
+            --bootc-ref "$IMAGE" --bootc-default-fs ext4 qcow2
+          sudo chown -R "$USER" output
+          bash ci/boot-test.sh disk "$(find output -name '*.qcow2' | head -1)" shots
+          rm -rf output
+          bash ci/boot-test.sh iso done/*.iso shots
+      - name: Show what the virtual PC did
+        if: always() && steps.boot.outcome != 'skipped' && matrix.gpu == 'standard'
+        run: |
+          echo "::group::system log"; grep -v -i "audit" shots/journal.txt | head -3000 || true; echo "::endgroup::"
+          for f in shots/*.png; do
+            convert "$f" -resize 960x -quality 60 "${f%.png}.jpg"
+            echo "PICTURE $(basename "${f%.png}") $(base64 -w0 "${f%.png}.jpg")"
+          done
