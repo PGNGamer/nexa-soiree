@@ -147,3 +147,5 @@ button{all:unset;cursor:inherit}
 #toast{position:absolute;left:50%;translate:-50% 0;top:3rem;max-width:64rem;background:#fff;color:#000;font-size:1.65rem;font-weight:520;padding:1rem 1.6rem;opacity:0;transform:translateY(-1rem);transition:opacity .2s,transform .2s;pointer-events:none}
 #toast.on{opacity:1;transform:none}
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+/* Squarer screens, such as 4:3 monitors: no room beside the app's description */
+@media (max-aspect-ratio:3/2){.label{bottom:25.6rem}}
