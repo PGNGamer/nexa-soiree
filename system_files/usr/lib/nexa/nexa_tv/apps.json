@@ -1,5 +1,5 @@
 [
- {"id": "youtube", "name": "YouTube", "cat": "Watch", "kind": "native", "flatpak": "rocks.shy.VacuumTube", "args": ["--fullscreen"], "about": "The TV version of YouTube, up to 4K at 120 Hz", "debug": true},
+ {"id": "youtube", "name": "YouTube", "cat": "Watch", "kind": "native", "flatpak": "rocks.shy.VacuumTube", "args": ["--fullscreen"], "about": "The TV version of YouTube, up to 4K at 120 Hz", "debug": true, "hdr": true},
  {"id": "netflix", "name": "Netflix", "cat": "Watch", "kind": "web", "url": "https://www.netflix.com/browse", "domains": ["netflix.com"], "about": "Up to 1080p on Linux"},
  {"id": "crunchyroll", "name": "Crunchyroll", "cat": "Watch", "kind": "web", "url": "https://www.crunchyroll.com/", "domains": ["crunchyroll.com"], "about": "Anime series and films"},
  {"id": "disneyplus", "name": "Disney+", "cat": "Watch", "kind": "web", "url": "https://www.disneyplus.com/home", "domains": ["disneyplus.com"], "about": "Reported to be limited to 480p on Linux"},
@@ -13,8 +13,8 @@
  {"id": "twitch", "name": "Twitch", "cat": "Watch", "kind": "web", "url": "https://www.twitch.tv/", "domains": ["twitch.tv"], "about": "Live streams"},
  {"id": "youtubekids", "name": "YouTube Kids", "cat": "Watch", "kind": "web", "url": "https://www.youtubekids.com/", "domains": ["youtubekids.com", "accounts.google.com"], "about": "Videos picked for children", "kid_default": true},
  {"id": "pbskids", "name": "PBS KIDS", "cat": "Watch", "kind": "web", "url": "https://pbskids.org/videos", "domains": ["pbskids.org"], "about": "Free shows for children", "kid_default": true},
- {"id": "steam", "name": "Steam", "cat": "Games", "kind": "game", "flatpak": "com.valvesoftware.Steam", "args": ["-gamepadui"], "about": "Your Steam library in the TV layout. The first start downloads updates and takes a few minutes."},
- {"id": "moonlight", "name": "Moonlight", "cat": "Games", "kind": "game", "flatpak": "com.moonlight_stream.Moonlight", "args": [], "about": "Play games from another gaming PC in the house"},
+ {"id": "steam", "name": "Steam", "cat": "Games", "kind": "game", "flatpak": "com.valvesoftware.Steam", "args": ["-gamepadui"], "about": "Your Steam library in the TV layout. The first start downloads updates and takes a few minutes.", "hdr": true, "hdr_env": ["PROTON_ENABLE_WAYLAND=1", "PROTON_ENABLE_HDR=1"]},
+ {"id": "moonlight", "name": "Moonlight", "cat": "Games", "kind": "game", "flatpak": "com.moonlight_stream.Moonlight", "args": [], "about": "Play games from another gaming PC in the house", "hdr": true},
  {"id": "prism", "name": "Prism Launcher", "cat": "Games", "kind": "game", "flatpak": "org.prismlauncher.PrismLauncher", "args": [], "about": "Minecraft with modpacks. Works best with a mouse and keyboard."},
  {"id": "heroic", "name": "Heroic Games Launcher", "cat": "Games", "kind": "game", "flatpak": "com.heroicgameslauncher.hgl", "args": [], "about": "Games from Epic, GOG and Amazon"},
  {"id": "emulators", "name": "RetroArch", "cat": "Games", "kind": "game", "flatpak": "org.libretro.RetroArch", "args": ["--fullscreen"], "about": "Classic consoles in one app"},

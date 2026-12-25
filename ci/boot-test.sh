@@ -58,6 +58,12 @@ if [ "$kind" = disk ]; then
     sleep 240; picture walk5-installed
     press ret; sleep 45; picture walk6-netflix
     press meta_l; sleep 4; picture walk7-back-home
+    # Developer mode: every page of the system details
+    press up right ret; sleep 1; press down down down down down down down down ret; sleep 1; press down ret
+    sleep 9; picture walk8-details-system
+    for page in processor memory graphics tv sound storage network remotes app software; do
+        press down; sleep 3; picture "walk9-$page"
+    done
     ask '{"execute":"system_powerdown"}' || true
     timeout 90 tail --pid=$qemu -f /dev/null || kill $qemu || true
     sudo modprobe nbd max_part=16
@@ -69,6 +75,7 @@ if [ "$kind" = disk ]; then
     journal=$(sudo find "$work/root/ostree/deploy" -maxdepth 5 -type d -path '*var/log/journal' | head -1)
     sudo journalctl -D "$journal" --no-pager -o short-monotonic > "$out/journal.txt" || true
     sudo umount "$work/root"; sudo qemu-nbd -d /dev/nbd0
+    grep -q "efi: EFI v" "$out/journal.txt" && echo "UEFI: yes" || { echo "UEFI: NO"; exit 1; }
 else
     kill $qemu || true
 fi

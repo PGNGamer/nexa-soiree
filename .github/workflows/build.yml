@@ -103,7 +103,7 @@ jobs:
         continue-on-error: true
         run: |
           sudo apt-get update -q
-          sudo apt-get install -yq qemu-system-x86 qemu-utils ovmf imagemagick
+          sudo apt-get install -yq qemu-system-x86 qemu-utils ovmf imagemagick xorriso
           sudo chmod 666 /dev/kvm
           rm -rf output; mkdir -p output
           sudo podman run --rm --privileged --security-opt label=type:unconfined_t \
@@ -113,7 +113,10 @@ jobs:
           sudo chown -R "$USER" output
           bash ci/boot-test.sh disk "$(find output -name '*.qcow2' | head -1)" shots
           rm -rf output
-          if ls done/*.iso; then bash ci/boot-test.sh iso done/*.iso shots; fi
+          if ls done/*.iso; then
+            bash ci/boot-test.sh iso done/*.iso shots
+            bash ci/install-test.sh done/*.iso "$IMAGE" shots
+          fi
       - name: Show what the virtual PC did
         if: always() && steps.boot.outcome != 'skipped' && matrix.gpu == 'standard'
         run: |

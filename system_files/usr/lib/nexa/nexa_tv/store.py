@@ -16,6 +16,8 @@ DEFAULTS = {
         "setup_done": False,
         "match_refresh": "auto",        # off | auto | exact
         "vrr": True,
+        "hdr": "off",                   # off | apps | always
+        "developer": False,
         "screensaver_minutes": 5,       # 0 = never
         "screen_off_minutes": 60,       # 0 = never
         "art_collection": "european",

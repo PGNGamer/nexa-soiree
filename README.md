@@ -29,8 +29,11 @@ You need a free GitHub account. GitHub does the building.
 **Installing erases the drive you pick.** Unplug every drive that holds files you
 want to keep before you start.
 
-1. In the PC's BIOS, turn Secure Boot off if you use the NVIDIA version.
-2. Start from the USB drive and choose **Install Soiree**.
+1. Open the PC's BIOS (usually Delete or F2 at startup). Set it to **UEFI**, with CSM or
+   Legacy Boot off. On Gigabyte boards that is Boot, then CSM Support, then Disabled.
+   For the NVIDIA version, turn Secure Boot off as well.
+2. In the boot menu (F12 on Gigabyte), pick the USB entry that starts with **UEFI**, then
+   choose **Install Soiree**.
 3. Pick the drive and your time zone. Make an administrator account too. The TV never
    asks for it, but it lets you fix things from a keyboard (Ctrl+Alt+F3).
 4. Restart, remove the USB drive, and follow the welcome screen.
@@ -43,6 +46,21 @@ want to keep before you start.
   Nexa Soirée gets it when Fedora ships it.
 - On the TV, switch on the HDMI port's high-bandwidth mode. Samsung calls it
   Input Signal Plus.
+
+## HDR
+
+Settings, Picture, HDR. **In apps that use it** is the best choice. The screen restarts
+once, shows HDR for 15 seconds and asks if it looks right. No answer turns it off again.
+
+- YouTube, Moonlight and Steam use it. Steam games also need Proton-GE as their
+  compatibility tool, and HDR switched on in the game.
+- Netflix, Disney+ and other streaming websites don't send HDR to Linux.
+- The TV and the adapter both have to support HDR.
+
+## Developer mode
+
+Settings, Developer mode, On. A **System details** page appears below it, with live
+readings and every detail of the PC, TV, storage, network and software.
 
 ## Controls
 

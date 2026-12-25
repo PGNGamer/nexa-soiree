@@ -354,6 +354,8 @@ function settings() {
       a && {label: 'Artwork and screensaver', value: st.collections[st.settings.art_collection], act: () => push(artPage())},
       a && {label: 'App store', value: st.apps.length ? `${st.apps.length} installed` : '', act: () => push(new Store())},
       a && {label: 'Updates and time zone', act: () => push(systemPage())},
+      a && {label: 'Developer mode', value: st.settings.developer ? 'On' : 'Off', note: 'Adds a page with every detail about this PC and TV.', act: () => set('developer', !st.settings.developer)},
+      a && st.settings.developer && {label: 'System details', act: () => push(new Specs())},
       {label: 'Sleep', gap: true, act: () => { closeAll(); return go('power', {how: 'sleep'}); }},
       {label: 'Restart', act: () => confirm('Restart Nexa TV?', 'It takes about a minute.', 'Restart', () => go('power', {how: 'restart'}))},
       {label: 'Turn off', act: () => confirm('Turn off Nexa TV?', 'Use the PC’s power button to turn it back on.', 'Turn off', () => go('power', {how: 'off'}))},
@@ -459,6 +461,7 @@ function picturePage() {
       ...(st.screen?.modes || []).map(m => ({label: hz(m), value: st.screen.chosen && JSON.stringify(st.screen.chosen) === JSON.stringify(m) ? 'Now' : undefined, act: () => tryMode(m)})),
     ], 'If the picture disappears, wait 15 seconds and it comes back.'))},
     {label: 'Match the video’s frame rate', value: matching.find(m => m[0] === st.settings.match_refresh)[1], act: () => choose('Match the video’s frame rate', matching, st.settings.match_refresh, v => set('match_refresh', v))},
+    {label: 'HDR', value: st.screen?.hdr_tv || st.settings.hdr !== 'off' ? {off: 'Off', apps: 'In apps that use it', always: 'Always on'}[st.settings.hdr] : 'Not offered by this TV', note: 'Brighter highlights and richer color, in apps that support it.', act: hdrPage},
     {label: 'Variable refresh rate in games', value: st.settings.vrr ? 'On' : 'Off', note: 'Smoother games on TVs with FreeSync or VRR.', act: () => set('vrr', !st.settings.vrr)},
   ], st.screen?.name);
 }
@@ -469,6 +472,61 @@ async function tryMode(mode) {
     {label: 'Keep it', act: async () => { await go('keep_mode'); pop(); }}], () => `Going back in ${left} seconds.`));
   v.gone = () => clearInterval(t);
   t = setInterval(() => { if (--left <= 0) { if (current() === v) pop(); } else if (current() === v) draw(); }, 1000);
+}
+
+function hdrPage() {
+  const options = [['off', 'Off'], ['apps', 'In apps that use it', 'Recommended. Used for YouTube, Steam and Moonlight. The rest of Soirée stays in normal color.'], ['always', 'Always on', 'The home screen and older shows may look a little different.']];
+  const v = new List('HDR', () => options.map(([value, label, note]) => ({label, note, value: st.settings.hdr === value ? 'Now' : undefined, act: async () => {
+    const r = await go('hdr', {value});
+    if (r.restart) toast('The screen restarts now, then shows HDR for 15 seconds so you can check it.');
+    else if (!r.trial) pop();
+  }})), 'Netflix, Disney+ and other streaming websites don’t send HDR to Linux, whatever is chosen here.');
+  v.i = Math.max(0, options.findIndex(o => o[0] === st.settings.hdr));
+  push(v);
+}
+/* Opens by itself while HDR is being tried */
+function hdrQuestion() {
+  let left = 14, t;
+  const v = new List('Does HDR look right?', () => [{label: 'Yes, keep HDR', act: async () => { await go('keep_hdr'); closeAll(); toast('HDR is on.'); }}], () => `Turning it off again in ${left} seconds.`);
+  v.hdr = true;
+  v.gone = () => clearInterval(t);
+  t = setInterval(() => { if (--left < 0) left = 0; if (current() === v) draw(); }, 1000);
+  return v;
+}
+
+/* Developer mode: sections on the left, everything about one of them on the right */
+class Specs {
+  constructor() { this.i = 0; this.y = 0; this.inside = false; this.load(); this.timer = setInterval(() => this.load(), 2500); }
+  async load() {
+    if (this.busy) return;
+    this.busy = true;
+    try { this.d = await ask('specs'); this.bad = ''; } catch (e) { this.bad = e.message; }
+    this.busy = false;
+    if (current() === this) draw();
+  }
+  gone() { clearInterval(this.timer); }
+  draw() {
+    const d = this.d, s = d?.[this.i];
+    return el('section', {class: 'specs'},
+      el('nav', {}, el('h1', {}, 'System details'), d && d.map((x, n) => el('button', {class: n === this.i ? (this.inside ? 'was' : 'on') : '', onclick: () => { this.i = n; this.y = 0; draw(); }}, x.title))),
+      el('div', {class: 'sheet-body' + (this.inside ? ' inside' : '')}, s ? el('dl', {}, s.rows.map(r => el('div', {}, el('dt', {}, r.label), el('dd', {}, r.value)))) : el('p', {class: 'lead'}, this.bad || 'Reading this PC. The first time takes a few seconds.')));
+  }
+  drawn(node) { const b = node.querySelector('.sheet-body'); this.max = b.scrollHeight - b.clientHeight; b.scrollTop = this.y = Math.max(0, Math.min(this.y, this.max)); b.classList.toggle('more', this.max - this.y > 4); }
+  key(k) {
+    if (k === 'back') { if (this.inside) { this.inside = false; return draw(); } return pop(); }
+    if (!this.d) return;
+    const step = innerHeight * .3;
+    if (this.inside) {
+      if (k === 'down') this.y += step;
+      if (k === 'up') this.y -= step;
+      if (k === 'left') this.inside = false;
+    } else {
+      if (k === 'down') { this.i = Math.min(this.d.length - 1, this.i + 1); this.y = 0; }
+      if (k === 'up') { this.i = Math.max(0, this.i - 1); this.y = 0; }
+      if ((k === 'right' || k === 'ok') && this.max > 4) this.inside = true;
+    }
+    draw();
+  }
 }
 
 function artPage() {
@@ -654,6 +712,9 @@ function onState(s) {
   else if (s.setup_done && first_run) stack.length = 0;
   else if (s.setup_done && !s.profile && !people) { closeAll(); stack.push(new People()); }
   else if (s.profile && people) { stack.splice(stack.indexOf(people), 1); }
+  const asking = stack.find(v => v.hdr);
+  if (s.hdr_trial && !asking) { closeAll(); stack.push(hdrQuestion()); }
+  else if (!s.hdr_trial && asking) { asking.gone(); stack.splice(stack.indexOf(asking), 1); }
   showSaver(s.saver);
   draw();
   if (first) { document.title = s.product.name; setTimeout(() => $('#splash').classList.add('done'), 1500); }

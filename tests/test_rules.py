@@ -243,3 +243,26 @@ def test_company_name_is_not_on_any_screen():
         assert "Nexa" not in f.read_text(), f
     code = re.sub(r"/\*.*?\*/", "", (here / "web/tv/app.js").read_text(), flags=re.S)
     assert "Nexa" not in code.replace("Nexa TV", "")
+
+
+def test_reads_hdr_from_the_tv():
+    from nexa_tv import hardware
+    base = bytearray(128); base[:8] = b"\x00\xff\xff\xff\xff\xff\xff\x00"; base[17] = 35; base[21:23] = bytes((121, 68))
+    base[54:72] = b"\0\0\0\xfc\0" + b"TEST TV\n     "
+    blocks = bytes([0xE4, 6, 0b1101, 1, 128]) + bytes([0xE3, 5, 0xE0, 0]) + bytes([0x67, 0xD8, 0x5D, 0xC4, 1, 120, 0x80, 0x63]) + bytes([0x23, 0x57, 7, 0])
+    ext = bytearray(128); ext[0], ext[1], ext[2] = 2, 3, 4 + len(blocks); ext[4:4 + len(blocks)] = blocks
+    e = hardware.read_edid(bytes(base + ext))
+    assert e["name"] == "TEST TV" and e["year"] == 2025 and e["hdr10"] and e["hlg"] and e["bt2020"]
+    assert e["max_nits"] == 800 and e["frl"] == "48 Gbps" and e["tmds"] == 600 and e["audio"] == ["Dolby Digital Plus 8 ch"]
+    assert not e["dolby_vision"]
+    for junk in (b"", b"x" * 40, bytes(256), bytes(base), bytes(base) + b"\x02\x03\xff" + b"\xff" * 125):
+        assert hardware.read_edid(junk)["hdr10"] is False
+
+
+def test_reads_hardware_reports():
+    from nexa_tv import hardware
+    dimm = "Memory Device\n\tSize: 16 GB\n\tLocator: DIMM A2\n\tType: DDR5\n\tSpeed: 5600 MT/s\n\tConfigured Memory Speed: 5200 MT/s\n\tManufacturer: Unknown\n\tPart Number: ABC  \n"
+    assert hardware.read_dimms("x\n" + dimm + "Memory Device\n\tSize: No Module Installed\n") == ["DIMM A2: 16 GB, DDR5, 5200 MT/s, ABC"]
+    va = "VAProfileAV1Profile0 : VAEntrypointVLD\nVAProfileHEVCMain10 : VAEntrypointVLD\nVAProfileH264High : VAEntrypointEncSlice\n"
+    assert hardware.read_vainfo(va) == "AV1, HEVC 10-bit"
+    assert hardware.size(16 * 2**30) == "16.0 GB" and hardware.size(None) == ""

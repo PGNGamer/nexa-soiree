@@ -16,7 +16,7 @@ from urllib.parse import urlsplit
 
 import aiohttp
 
-from . import cdp, parental, phone, refresh, sink, system
+from . import cdp, hardware, parental, phone, refresh, sink, system
 from .art import COLLECTIONS, Art
 from .controls import Controls
 from .icons import Icons
@@ -70,7 +70,8 @@ class Core:
         # How to start each kind of app. Tests replace these.
         self.web_command = config.get("web_command", ["flatpak", "run", CHROME])
         self.web_data = Path(config.get("web_data", Path.home() / f".var/app/{CHROME}/nexa"))
-        self.native_command = config.get("native_command", lambda app: ["flatpak", "run", app["flatpak"]])
+        self.native_command = config.get("native_command", lambda app: [
+            "flatpak", "run", *[f"--env={e}" for e in app.get("hdr_env", []) if self.wants_hdr(app)], app["flatpak"]])
         self.shell_command = config.get("shell_command")
         self.product = json.loads((HERE / "product.json").read_text())
         self.catalog = json.loads((HERE / "apps.json").read_text())
@@ -93,6 +94,11 @@ class Core:
         self.home_mode: dict | None = None
         self.screen_info: dict | None = None
         self.trying: asyncio.Task | None = None
+        self.specs = hardware.Specs()
+        # Which way Sway draws. HDR needs "vulkan". Read by nexa-session at start.
+        self.renderer_file = self.data_dir / "renderer"
+        self.renderer = os.environ.get("NEXA_RENDERER") or "gles2"
+        self.hdr_trial = False
         self.video = {"playing": False}
         self.fps_seen: list[float] = []
         self.warned: set = set()
@@ -201,7 +207,7 @@ class Core:
             "browser_ready": CHROME in self.installed, "browser_progress": self.jobs.get(CHROME),
             "settings": data["settings"], "collections": {k: v[0] for k, v in COLLECTIONS.items()},
             "net": self.net, "os": self.os, "screen": self.screen_info,
-            "saver": self.saver, "art": self.art.listing(),
+            "hdr_trial": self.hdr_trial, "saver": self.saver, "art": self.art.listing(),
             "controllers": self.controls.listing(),
             "remotes": [{k: r[k] for k in ("id", "name", "added")} for r in data["remotes"]],
         }
@@ -380,9 +386,15 @@ class Core:
         if app["id"] != "youtube":
             return
         conf = Path.home() / ".var/app" / app["flatpak"] / "config/VacuumTube/config.json"
-        if not conf.exists():
+        try:
+            now = json.loads(conf.read_text())
+        except (OSError, ValueError):
+            now = {"adblock": False, "touch_overlay": False}
+        want = self.wants_hdr(app)
+        if now.get("wayland_hdr") != want or not conf.exists():
+            now["wayland_hdr"] = want
             conf.parent.mkdir(parents=True, exist_ok=True)
-            conf.write_text(json.dumps({"adblock": False, "touch_overlay": False}))
+            conf.write_text(json.dumps(now, indent=4))
 
     async def watch(self, run: dict) -> None:
         await run["proc"].wait()
@@ -520,6 +532,8 @@ class Core:
             if force or abs(scale - (screen.get("scale") or 1)) > 0.01:
                 await self.sway.run(f'output "{name}" scale {scale}')
             self.home_mode = mode
+        if self.front == HOME:
+            await self.use_hdr(self.wants_hdr(None))
         await self.read_screen()
 
     async def read_screen(self) -> None:
@@ -536,6 +550,7 @@ class Core:
         now = screen.get("current_mode") or {}
         self.screen_info = {"name": f"{screen.get('make', '')} {screen.get('model', '')}".strip() or screen["name"],
                             "mode": {k: now.get(k) for k in ("width", "height", "refresh")}, "modes": modes[:24],
+                            "hdr": bool(screen.get("hdr")), "hdr_tv": self.tv_has_hdr(screen),
                             "chosen": self.store.settings.get("screen_mode")}
 
     async def prepare_screen(self, app: dict) -> None:
@@ -549,11 +564,94 @@ class Core:
             await self.sway.run(f'output "{name}" scale 1')
         vrr = "on" if game and self.store.settings["vrr"] else "off"
         await self.sway.run(f'output "{name}" adaptive_sync {vrr}')
+        await self.use_hdr(self.wants_hdr(app))
         hz = self.store.data.get("app_hz", {}).get(app["id"])
         if hz and screen.get("current_mode"):
             mode = refresh.choose_mode(screen["modes"], screen["current_mode"], float(hz))
             if mode:
                 await self.sway.set_mode(name, mode)
+
+    # HDR ---------------------------------------------------------------------
+
+    def tv_has_hdr(self, screen: dict) -> bool:
+        return bool((screen.get("features") or {}).get("hdr")) or hardware.tv_edid(screen["name"])["hdr10"]
+
+    def wants_hdr(self, app: dict | None) -> bool:
+        choice = self.store.settings["hdr"]
+        if self.hdr_trial or choice == "always":
+            return True
+        return choice == "apps" and bool(app and app.get("hdr"))
+
+    async def use_hdr(self, on: bool) -> bool:
+        """Turn the TV's HDR mode on or off. Only touches it when it has to,
+        because most TVs go black for a second."""
+        screen = await self.sway.screen()
+        if not screen or bool(screen.get("hdr")) == on:
+            return bool(screen and screen.get("hdr"))
+        if on and not (screen.get("features") or {}).get("hdr"):
+            return False
+        await self.sway.run(f'output "{screen["name"]}" hdr {"on" if on else "off"}')
+        screen = await self.sway.screen()
+        return bool(screen and screen.get("hdr"))
+
+    async def restart_screen(self) -> None:
+        """Start the window manager again, for example to draw a different way."""
+        self.store.save()
+        await self.close_app()
+        await self.sway.run("exit")
+
+    def set_renderer(self, name: str | None) -> None:
+        if name:
+            self.renderer_file.write_text(name + "\n")
+        else:
+            self.renderer_file.unlink(missing_ok=True)
+
+    async def start_hdr_trial(self) -> None:
+        """Show HDR for 15 seconds. It only stays if someone says it looks right."""
+        self.hdr_trial = True
+        if not await self.use_hdr(True):
+            await self.end_hdr_trial(keep=False)
+            await self.toast("HDR couldn't be turned on. The TV, cable or adapter didn't accept it.")
+            return
+        await self.read_screen()
+        await self.push()
+
+        async def undo():
+            await asyncio.sleep(15)
+            await self.end_hdr_trial(keep=False)
+            await self.toast("HDR is off again.")
+        if self.trying:
+            self.trying.cancel()
+        self.trying = self.spawn(undo())
+
+    async def end_hdr_trial(self, keep: bool) -> None:
+        self.hdr_trial, self.trying = False, None
+        self.store.data.pop("hdr_pending", None)
+        self.set_renderer("vulkan" if keep else None)     # used from the next start
+        if not keep:
+            self.store.settings["hdr"] = "off"
+        self.store.save()
+        await self.use_hdr(self.wants_hdr(None))
+        await self.read_screen()
+        await self.push()
+
+    async def resume_hdr(self) -> None:
+        """After the restart that HDR needs: carry on where the person left off."""
+        if self.store.data.get("hdr_pending"):
+            # Give the home screen time to appear, so the question can be seen.
+            for _ in range(40):
+                if self.tv_clients:
+                    break
+                await asyncio.sleep(0.5)
+            await asyncio.sleep(3)
+            if self.renderer != "vulkan":
+                await self.end_hdr_trial(keep=False)
+                await self.toast("This graphics chip can't show HDR here, so it stays off.")
+                return
+            await self.start_hdr_trial()
+        elif self.store.settings["hdr"] != "off" and self.renderer != "vulkan":
+            self.store.settings["hdr"] = "off"   # nexa-session fell back, so say so
+            self.store.save()
 
     async def match_video(self) -> None:
         """Switch refresh rate when a video would otherwise play unevenly."""
@@ -607,6 +705,7 @@ class Core:
             loops.append(self.loop_shell)
         for loop in loops:
             self.spawn(self.forever(loop))
+        self.spawn(self.resume_hdr())
 
     async def listen_buttons(self) -> None:
         """Lets nexa-ctl send button presses, used for the Home key on keyboards."""
@@ -1014,6 +1113,7 @@ class Core:
         self.need_admin()
         allowed = {
             "match_refresh": lambda v: v in ("off", "auto", "exact"), "vrr": lambda v: isinstance(v, bool),
+            "developer": lambda v: isinstance(v, bool),
             "screensaver_minutes": lambda v: v in (0, 2, 5, 10, 20, 30),
             "screen_off_minutes": lambda v: v in (0, 15, 30, 60, 120),
             "art_collection": lambda v: v in COLLECTIONS, "art_seconds": lambda v: v in (30, 90, 300, 900),
@@ -1050,6 +1150,47 @@ class Core:
             if mode not in (self.screen_info or {}).get("modes", []):
                 raise Refused("The TV no longer offers that mode.")
         await self.try_mode(mode)
+
+    async def op_hdr(self, a):
+        self.need_admin()
+        choice = a["value"]
+        if choice not in ("off", "apps", "always"):
+            raise Refused("Choose one of the options.")
+        screen = await self.sway.screen()
+        if choice != "off" and not (screen and self.tv_has_hdr(screen)):
+            raise Refused("The TV isn't offering HDR. Turn on its HDMI high-bandwidth setting (Samsung: Input Signal Plus) and check the adapter.")
+        was = self.store.settings["hdr"]
+        self.store.settings["hdr"] = choice
+        if choice == "off":
+            self.set_renderer(None)
+            self.store.save()
+            await self.use_hdr(False)
+            await self.read_screen()
+            return {"restart": False}
+        if was != "off" and self.renderer == "vulkan":      # already proven to work
+            self.store.save()
+            await self.use_hdr(self.wants_hdr(None))
+            await self.read_screen()
+            return {"restart": False}
+        if self.renderer == "vulkan":
+            await self.start_hdr_trial()
+            return {"trial": True}
+        self.set_renderer("vulkan")
+        self.store.data["hdr_pending"] = True
+        self.spawn(self.restart_screen())
+        return {"restart": True}
+
+    async def op_keep_hdr(self, a):
+        if self.hdr_trial:
+            if self.trying:
+                self.trying.cancel()
+            await self.end_hdr_trial(keep=True)
+
+    async def op_specs(self, a):
+        self.need_admin()
+        if not self.store.settings["developer"]:
+            raise Refused("Turn on Developer mode first.")
+        return await self.specs.read(self)
 
     async def op_keep_mode(self, a):
         if self.trying:

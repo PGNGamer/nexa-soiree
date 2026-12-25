@@ -10,6 +10,7 @@ case "${1:-}" in
     status)   exec bootc status --json ;;
     update)   rm -f "$state/hold-updates"; exec bootc upgrade ;;
     rollback) exec bootc rollback ;;
+    memory)   dmidecode -t 17 | grep -v -i serial ;;      # memory sticks, for Developer mode
     healthy)
         # This version reached the home screen, so the boot check can trust it.
         mkdir -p "$state"

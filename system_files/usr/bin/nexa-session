@@ -9,4 +9,18 @@ fi
 # If there is no driver for the graphics chip, draw with the processor. Slow,
 # but better than a black screen. A working driver is always preferred.
 export WLR_RENDERER_ALLOW_SOFTWARE=1
+
+# HDR needs Sway to draw with Vulkan. If that doesn't survive its first 15
+# seconds, forget the choice and start the normal way, so the screen always returns.
+choice=~/.local/share/nexa/renderer
+if [ "$(cat "$choice" 2>/dev/null)" = vulkan ]; then
+    NEXA_RENDERER=vulkan WLR_RENDERER=vulkan sway "${args[@]}" && exit 0
+    if [ "$SECONDS" -lt 15 ]; then
+        echo "Drawing with Vulkan failed. Going back to the normal way."
+        rm -f "$choice"
+    else
+        exit 1
+    fi
+fi
+export NEXA_RENDERER=gles2
 exec sway "${args[@]}"

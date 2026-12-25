@@ -1,0 +1,14 @@
+[Unit]
+Description=Stop if this PC started in legacy BIOS mode
+ConditionPathExists=!/sys/firmware/efi
+DefaultDependencies=no
+After=sysinit.target
+Before=anaconda.service anaconda-direct.service anaconda-tmux@tty1.service anaconda-pre.service
+
+[Service]
+Type=oneshot
+StandardInput=tty-force
+StandardOutput=tty
+TTYPath=/dev/tty1
+TTYReset=yes
+ExecStart=/bin/bash -c 'clear; printf "\n\n  This PC started the USB drive in legacy BIOS mode. Soiree needs UEFI.\n\n  1. Restart and open the BIOS settings (usually Delete or F2).\n  2. Turn CSM or Legacy Boot off, then save.\n  3. In the boot menu, pick the USB entry that starts with UEFI.\n\n  Nothing on this PC has been changed. Press Enter to restart.\n"; read -r; systemctl reboot; sleep infinity'

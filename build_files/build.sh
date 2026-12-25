@@ -15,6 +15,8 @@ packages=(
     sway swaybg sway-config-minimal xorg-x11-server-Xwayland wtype playerctl chromium
     python3 python3-aiohttp python3-evdev python3-pillow python3-qrcode
     dbus-daemon polkit sudo jq
+    # For the details in Developer mode
+    pciutils dmidecode vulkan-tools mokutil
     # Boot screen
     plymouth plymouth-plugin-script plymouth-plugin-label plymouth-system-theme
     # Picture: Mesa, Vulkan and hardware video decoding
