@@ -62,6 +62,23 @@ jobs:
             --label "org.opencontainers.image.version=$(date -u +%Y.%m.%d)" \
             --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" \
             -t "$IMAGE" .
+      - name: Split it into small pieces
+        # So an update only downloads what changed, and installing needs less memory
+        run: |
+          mkdir -p chunks
+          sudo podman inspect "$IMAGE" > chunks/config.json
+          sudo podman run --rm --security-opt label=disable \
+            --mount=type=image,src="$IMAGE",target=/chunkah \
+            -v "$PWD/chunks/config.json:/chunkah-config.json:ro" -v "$PWD/chunks:/run/out" \
+            quay.io/coreos/chunkah:latest build --compressed --max-layers 128 --prune /sysroot/ \
+            --label ostree.commit- --label ostree.final-diffid- \
+            --config /chunkah-config.json --output oci:/run/out/chunked
+          new=$(sudo podman pull -q "oci:$PWD/chunks/chunked")
+          sudo podman tag "$new" "$IMAGE"
+          sudo rm -rf chunks
+          sudo podman image prune -f
+          sudo podman run --rm "$IMAGE" bootc container lint
+          sudo podman inspect "$IMAGE" --format 'pieces: {{len .RootFS.Layers}}, version: {{index .Labels "org.opencontainers.image.version"}}'
       - name: Publish it for updates
         env:
           TOKEN: ${{ secrets.GITHUB_TOKEN }}

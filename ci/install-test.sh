@@ -44,13 +44,18 @@ qemu=$!
 for i in $(seq 1 40); do
     sleep 30
     kill -0 $qemu 2>/dev/null || break
-    [ $((i % 4)) = 2 ] && picture "install-$((i * 30))s"
+    picture now
+    # The same picture for four minutes means it stopped with a message
+    sum=$(md5sum < "$out/now.png"); [ "$sum" = "${last:-}" ] && same=$((same + 1)) || same=0; last=$sum
+    [ $((i % 4)) = 2 ] && cp "$out/now.png" "$out/install-$((i * 30))s.png"
+    [ "$same" -lt 8 ] || break
 done
-if kill -0 $qemu 2>/dev/null; then echo "INSTALL: did not finish in 20 minutes"; picture install-stuck; kill $qemu; exit 1; fi
+rm -f "$out/now.png"
+if kill -0 $qemu 2>/dev/null; then echo "INSTALL: stopped or did not finish after $((i * 30)) seconds"; picture install-stuck; kill $qemu; exit 1; fi
 echo "INSTALL: finished after about $((i * 30)) seconds"
 rm -f "$work/qmp"
 qemu-system-x86_64 "${common[@]}" &
 qemu=$!
 sleep 14; picture installed-start-14s
-sleep 60; picture installed-start-74s
+sleep 60; picture installed-start-74s; sleep 30; picture installed-start-104s
 kill $qemu; wait $qemu 2>/dev/null || true

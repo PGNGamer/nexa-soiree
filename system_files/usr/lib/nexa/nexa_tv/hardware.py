@@ -208,16 +208,18 @@ class Specs:
         async def out(*cmd, timeout=12):
             code, text = await system.run(*cmd, timeout=timeout)
             return text if code == 0 else ""
+        async def versions(*names):
+            # rpm reports a failure if any one is missing, but still lists the rest
+            return (await system.run("rpm", "-q", "--qf", "%{NAME} %{VERSION}-%{RELEASE}\n", *names, timeout=12))[1]
         names = ("lspci", "vainfo", "dimms", "rpm", "sway", "vulkan", "apps", "secure")
         got = await asyncio.gather(
             out("lspci", "-mm", "-nn"), out("vainfo"), system.helper("memory", timeout=10),
-            out("rpm", "-q", "--qf", "%{NAME} %{VERSION}-%{RELEASE}\n", "mesa-dri-drivers", "chromium", "flatpak",
-                "pipewire", "bootc", "linux-firmware", "xorg-x11-drv-nvidia"),
+            versions("mesa-dri-drivers", "chromium", "flatpak", "pipewire", "bootc", "linux-firmware", "xorg-x11-drv-nvidia"),
             out("sway", "--version"), out("vulkaninfo", "--summary"),
             out("flatpak", "list", "--app", "--columns=name,version"), out("mokutil", "--sb-state"))
         facts = dict(zip(names, got))
         facts["dimms"] = read_dimms(facts["dimms"][1]) if facts["dimms"][0] == 0 else []
-        facts["packages"] = dict(l.split(" ", 1) for l in facts["rpm"].splitlines() if l.count(" ") == 1)
+        facts["packages"] = dict(re.findall(r"^(\S+) (\S+)$", facts["rpm"], re.M))
         facts["cpu"] = cpu_info()
         return facts
 
@@ -317,15 +319,16 @@ class Specs:
             row("HDR on this TV", ", ".join(kinds) or "Not reported"), row("HDR now", "On" if s.get("hdr") else "Off"),
             row("Brightness", light), row("Wide color", "BT.2020" if e["bt2020"] else ""), row("HDMI 2.1 link", e.get("frl")),
             row("Variable refresh rate", {"enabled": "On", "disabled": "Off"}.get(s.get("adaptive_sync_status"), "")),
-            row("Drawing with", core.renderer), row("Pixel order", s.get("subpixel_hinting") if s.get("subpixel_hinting") != "unknown" else ""),
-            row("TV sound formats", ", ".join(e["audio"])), row("All modes", ", ".join(best)))
+            row("Drawing with", {"gles2": "OpenGL", "vulkan": "Vulkan, ready for HDR"}.get(core.renderer, core.renderer)), row("Pixel order", s.get("subpixel_hinting") if s.get("subpixel_hinting") != "unknown" else ""),
+            row("TV sound formats", ", ".join(e["audio"])), row("All modes", ", ".join(dict.fromkeys(best))))
 
     def _sound(self, text) -> dict:
         p = dict(re.findall(r'([\w.]+) = "(.*?)"', text))
-        volume = p.get("node.name")
+        if not p.get("node.name") or p["node.name"] == "auto_null":
+            return section("Sound", row("Playing through", "No sound output found"))
         return section("Sound", row("Playing through", p.get("node.description")), row("Device", p.get("alsa.card_name")),
             row("Output", p.get("alsa.name") or p.get("device.profile.description")), row("Speed", p.get("node.max-latency")),
-            row("Internal name", volume))
+            row("Internal name", p["node.name"]))
 
     def _storage(self, text, temps) -> dict:
         rows = []

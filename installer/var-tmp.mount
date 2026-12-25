@@ -1,0 +1,14 @@
+[Unit]
+Description=Room for unpacking the system while installing
+DefaultDependencies=no
+Before=local-fs.target anaconda.target
+Conflicts=umount.target
+
+[Mount]
+What=tmpfs
+Where=/var/tmp
+Type=tmpfs
+Options=size=75%,nr_inodes=1m,mode=1777
+
+[Install]
+WantedBy=local-fs.target

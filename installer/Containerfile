@@ -40,6 +40,11 @@ RUN echo "install:x:0:0:root:/root:/usr/libexec/anaconda/run-anaconda" >> /etc/p
     ln -sf /usr/lib/systemd/system/anaconda-shell@.service /usr/lib/systemd/system/autovt@.service && \
     mkdir -p /usr/lib/systemd/logind.conf.d && \
     printf '[Login]\nReserveVT=2\n' > /usr/lib/systemd/logind.conf.d/anaconda-shell.conf
+# The running installer keeps temporary files in a very small space. Copying the
+# system needs more, so use most of the PC's memory for it.
+COPY var-tmp.mount /etc/systemd/system/var-tmp.mount
+RUN rm -rf /var/tmp && mkdir -m 1777 /var/tmp && systemctl enable var-tmp.mount
+
 # UEFI only. In UEFI mode this does nothing at all.
 COPY uefi-only.service /usr/lib/systemd/system/uefi-only.service
 RUN mkdir -p /etc/systemd/system/anaconda.target.wants && \
