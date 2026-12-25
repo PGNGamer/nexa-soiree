@@ -79,6 +79,7 @@ systemctl --global enable nexa-apps-update.timer pipewire.socket pipewire-pulse.
 # Not needed on a TV. bootc's own updater restarts without asking, so ours replaces it.
 systemctl disable sshd.service || true
 systemctl mask getty@tty1.service kmsconvt@tty1.service
+systemctl mask flatpak-add-fedora-repos.service
 systemctl mask bootc-fetch-apply-updates.timer systemd-networkd-wait-online.service
 
 # --- Boot screen ------------------------------------------------------------

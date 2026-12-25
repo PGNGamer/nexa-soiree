@@ -4,6 +4,8 @@ StartLimitIntervalSec=0
 
 [Service]
 Environment=PYTHONPATH=/usr/lib/nexa PYTHONDONTWRITEBYTECODE=1
+# Started by Sway. Without a screen there is nothing to show.
+ExecCondition=/bin/sh -c '[ -S "$SWAYSOCK" ] && [ -n "$WAYLAND_DISPLAY" ]'
 ExecStart=/usr/bin/python3 -m nexa_tv
 Restart=always
 RestartSec=2

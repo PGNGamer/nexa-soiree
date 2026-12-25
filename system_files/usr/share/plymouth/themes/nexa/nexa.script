@@ -4,37 +4,47 @@
 Window.SetBackgroundTopColor(0, 0, 0);
 Window.SetBackgroundBottomColor(0, 0, 0);
 
-w = Window.GetWidth();
-h = Window.GetHeight();
-left = Window.GetX();
-above = Window.GetY();
-
 source = Image("logo.png");
-logo.height = Math.Int(h * 0.20);
-logo.width = Math.Int(logo.height * source.GetWidth() / source.GetHeight());
-logo.image = source.Scale(logo.width, logo.height);
-logo.sprite = Sprite(logo.image);
-logo.sprite.SetPosition(left + Math.Int((w - logo.width) / 2), above + Math.Int((h - logo.height) / 2), 10);
-logo.sprite.SetOpacity(0);
-
-bar.width = logo.width;
-bar.height = Math.Int(h / 360);
-if (bar.height < 2) bar.height = 2;
-bar.x = left + Math.Int((w - bar.width) / 2);
-bar.y = above + Math.Int(h * 0.70);
 white = Image("white.png");
 blue = Image("blue.png");
-bar.track = Sprite(white.Scale(bar.width, bar.height));
-bar.track.SetPosition(bar.x, bar.y, 10);
+logo.sprite = Sprite();
+logo.sprite.SetOpacity(0);
+bar.track = Sprite();
 bar.track.SetOpacity(0);
 bar.fill = Sprite();
-bar.fill.SetPosition(bar.x, bar.y, 11);
+w = 0;
+h = 0;
+
+# The real graphics driver starts a moment after the boot screen and often
+# changes the resolution, so measure again whenever the size is different.
+fun layout() {
+    global.w = Window.GetWidth();
+    global.h = Window.GetHeight();
+    global.left = Window.GetX();
+    global.above = Window.GetY();
+    height = Math.Int(h * 0.20);
+    width = Math.Int(height * source.GetWidth() / source.GetHeight());
+    logo.sprite.SetImage(source.Scale(width, height));
+    logo.sprite.SetPosition(left + Math.Int((w - width) / 2), above + Math.Int((h - height) / 2), 10);
+    bar.width = width;
+    bar.height = Math.Int(h / 360);
+    if (bar.height < 2) bar.height = 2;
+    x = left + Math.Int((w - width) / 2);
+    y = above + Math.Int(h * 0.70);
+    bar.track.SetImage(white.Scale(width, bar.height));
+    bar.track.SetPosition(x, y, 10);
+    bar.fill.SetPosition(x, y, 11);
+    global.drawn = 0;
+}
 
 ticks = 0;
 progress = 0;
 drawn = 0;
 
+layout();
+
 fun refresh() {
+    if (Window.GetWidth() != w || Window.GetHeight() != h) layout();
     global.ticks++;
     seen = ticks / 30;
     if (seen > 1) seen = 1;
