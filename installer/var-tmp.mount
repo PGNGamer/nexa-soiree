@@ -8,7 +8,7 @@ Conflicts=umount.target
 What=tmpfs
 Where=/var/tmp
 Type=tmpfs
-Options=size=75%,nr_inodes=1m,mode=1777
+Options=size=75%%,nr_inodes=1m,mode=1777
 
 [Install]
 WantedBy=local-fs.target
