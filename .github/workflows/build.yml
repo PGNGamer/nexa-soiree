@@ -105,7 +105,7 @@ jobs:
           sudo podman run --rm --privileged --security-opt label=type:unconfined_t \
             -v ./output:/output -v /var/lib/containers/storage:/var/lib/containers/storage \
             ghcr.io/osbuild/image-builder-cli:latest build --output-dir /output \
-            --bootc-ref "$IMAGE" --bootc-default-fs ext4 qcow2
+            --bootc-ref "$IMAGE" --bootc-default-fs ext4 --bootc-no-default-kernel-args qcow2
           sudo chown -R "$USER" output
           bash ci/boot-test.sh disk "$(find output -name '*.qcow2' | head -1)" shots
           rm -rf output

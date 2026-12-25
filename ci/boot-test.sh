@@ -8,7 +8,7 @@ kind=$1 file=$(realpath "$2") out=$(realpath -m "$3")
 mkdir -p "$out"
 work=$(mktemp -d)
 cp /usr/share/OVMF/OVMF_VARS_4M.fd "$work/vars.fd"
-args=(-machine q35,accel=kvm -cpu host -smp 4 -m 6G -display none
+args=(-machine q35,accel=kvm -cpu host -smp 4 -m 8G -display none
     -drive "if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd"
     -drive "if=pflash,format=raw,file=$work/vars.fd"
     -device virtio-vga,xres=1920,yres=1080 -device virtio-net-pci,netdev=n -netdev user,id=n
@@ -16,7 +16,8 @@ args=(-machine q35,accel=kvm -cpu host -smp 4 -m 6G -display none
     -qmp "unix:$work/qmp,server=on,wait=off" -serial "file:$out/$kind-serial.txt")
 if [ "$kind" = disk ]; then
     args+=(-drive "if=virtio,format=qcow2,file=$file")
-    times=(15 30 60 90 150)
+    qemu-img resize -q "$file" 40G || true
+    times=(8 14 45 75)
 else
     qemu-img create -q -f qcow2 "$work/empty.qcow2" 40G
     args+=(-drive "if=virtio,format=qcow2,file=$work/empty.qcow2" -cdrom "$file" -boot d)
@@ -41,7 +42,22 @@ for t in "${times[@]}"; do
     sleep $((t - passed)); passed=$t
     ask "{\"execute\":\"screendump\",\"arguments\":{\"filename\":\"$out/$kind-${t}s.png\",\"format\":\"png\"}}" || echo "no picture at $t s"
 done
+press() {
+    for key in "$@"; do
+        ask "{\"execute\":\"send-key\",\"arguments\":{\"keys\":[{\"type\":\"qcode\",\"data\":\"$key\"}]}}" || true
+        sleep 0.7
+    done
+}
+picture() { ask "{\"execute\":\"screendump\",\"arguments\":{\"filename\":\"$out/$kind-$1.png\",\"format\":\"png\"}}" || true; }
 if [ "$kind" = disk ]; then
+    # Set it up the way a person would, with only a keyboard
+    press down ret; sleep 1; press a l e x; picture walk1-name; press ret; sleep 2
+    press down down ret; sleep 4; picture walk2-home
+    press ret; sleep 25; picture walk3-store
+    press right ret; sleep 3; press esc; sleep 2; picture walk4-added
+    sleep 240; picture walk5-installed
+    press ret; sleep 45; picture walk6-netflix
+    press meta_l; sleep 4; picture walk7-back-home
     ask '{"execute":"system_powerdown"}' || true
     timeout 90 tail --pid=$qemu -f /dev/null || kill $qemu || true
     sudo modprobe nbd max_part=16

@@ -668,7 +668,7 @@ addEventListener('keydown', e => {
   const v = current();
   if (v?.text) {
     if (e.key === 'Backspace') { e.preventDefault(); return v.erase(); }
-    if (e.key.length === 1) { e.preventDefault(); return v.text(e.key); }
+    if (e.key.length === 1) { e.preventDefault(); v.typed = true; return v.text(e.key); }
     if (e.key === 'Enter' && v instanceof Keyboard && v.typed) { e.preventDefault(); return v.press('Done'); }
   }
   const k = KEYS[e.key] || (e.key === 'Backspace' ? 'back' : null);

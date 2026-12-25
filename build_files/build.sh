@@ -63,6 +63,10 @@ sed -i -e "s|^PRETTY_NAME=.*|PRETTY_NAME=\"$name\"|" \
        -e '/^VARIANT=/d;/^VARIANT_ID=/d;/^LOGO=/d;/^HOME_URL=/d;/^SUPPORT_URL=/d;/^BUG_REPORT_URL=/d' /usr/lib/os-release
 echo 'VARIANT_ID=nexa-soiree' >> /usr/lib/os-release
 
+# Keep our own name on the network instead of one the router hands out
+install -d /usr/lib/NetworkManager/conf.d
+printf '[main]\nhostname-mode=none\n' > /usr/lib/NetworkManager/conf.d/20-nexa.conf
+
 # The interface fonts, for the on-screen banners
 install -Dm644 /usr/lib/nexa/nexa_tv/web/fonts/hanken.woff2 /usr/share/fonts/nexa/hanken.woff2
 fc-cache -f || true
@@ -74,6 +78,7 @@ systemctl enable nexa-session.service nexa-boot-check.service nexa-update.timer 
 systemctl --global enable nexa-apps-update.timer pipewire.socket pipewire-pulse.socket wireplumber.service
 # Not needed on a TV. bootc's own updater restarts without asking, so ours replaces it.
 systemctl disable sshd.service || true
+systemctl mask getty@tty1.service kmsconvt@tty1.service
 systemctl mask bootc-fetch-apply-updates.timer systemd-networkd-wait-online.service
 
 # --- Boot screen ------------------------------------------------------------
