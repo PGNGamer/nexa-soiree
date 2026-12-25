@@ -1,0 +1,27 @@
+[Unit]
+Description=Nexa TV screen
+After=systemd-user-sessions.service plymouth-quit-wait.service dbus.socket systemd-logind.service
+Wants=dbus.socket systemd-logind.service
+Conflicts=getty@tty1.service
+After=getty@tty1.service
+
+[Service]
+Type=simple
+User=nexa
+WorkingDirectory=~
+PAMName=nexa-session
+TTYPath=/dev/tty1
+TTYReset=yes
+TTYVHangup=yes
+TTYVTDisallocate=yes
+StandardInput=tty-fail
+StandardOutput=journal
+StandardError=journal
+UtmpIdentifier=tty1
+UtmpMode=user
+ExecStart=/usr/bin/nexa-session
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=graphical.target

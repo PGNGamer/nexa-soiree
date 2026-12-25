@@ -1,0 +1,15 @@
+#!/bin/bash
+# Tells the TV this PC is a player, which makes its remote work here.
+set -euo pipefail
+device=/dev/$1
+args=(--device "$device" --playback --osd-name "Nexa Soiree")
+if cec-ctl --device "$device" 2>/dev/null | grep -q 'Driver Name.*pulse8'; then
+    # A USB adapter can't see which HDMI input it is on, so read it from the TV.
+    for edid in /sys/class/drm/card*-*/edid; do
+        if [ "$(cat "${edid%/edid}/status")" = connected ]; then
+            args+=(--phys-addr-from-edid "$edid")
+            break
+        fi
+    done
+fi
+cec-ctl "${args[@]}"

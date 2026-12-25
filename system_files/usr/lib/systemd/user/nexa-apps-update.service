@@ -1,0 +1,8 @@
+[Unit]
+Description=Update streaming apps
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/flatpak update --user --noninteractive -y
+ExecStart=-/usr/bin/flatpak uninstall --user --unused --noninteractive -y
+Nice=15

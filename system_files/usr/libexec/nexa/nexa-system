@@ -1,0 +1,21 @@
+#!/bin/bash
+# The only things Nexa TV may do as administrator. No free-form arguments.
+set -euo pipefail
+PATH=/usr/sbin:/usr/bin
+state=${NEXA_STATE_DIR:-/var/lib/nexa}
+
+digest() { bootc status --json | jq -r '.status.booted.image.imageDigest // empty'; }
+
+case "${1:-}" in
+    status)   exec bootc status --json ;;
+    update)   rm -f "$state/hold-updates"; exec bootc upgrade ;;
+    rollback) exec bootc rollback ;;
+    healthy)
+        # This version reached the home screen, so the boot check can trust it.
+        mkdir -p "$state"
+        current=$(digest)
+        [ -z "$current" ] || printf '%s\n' "$current" > "$state/good"
+        rm -f "$state/tries"
+        ;;
+    *) echo "Unknown request" >&2; exit 2 ;;
+esac

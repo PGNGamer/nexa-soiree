@@ -1,0 +1,11 @@
+#!/usr/bin/python3 -I
+"""Sends one button press to Nexa TV, for example: nexa-ctl home"""
+import os
+import socket
+import sys
+
+ACTIONS = {"up", "down", "left", "right", "ok", "back", "home", "menu", "playpause"}
+if len(sys.argv) != 2 or sys.argv[1] not in ACTIONS:
+    sys.exit("Use one of: " + " ".join(sorted(ACTIONS)))
+with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as s:
+    s.sendto(sys.argv[1].encode(), os.environ["XDG_RUNTIME_DIR"] + "/nexa.sock")

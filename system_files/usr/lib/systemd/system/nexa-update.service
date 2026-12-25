@@ -1,0 +1,12 @@
+[Unit]
+Description=Download the next Nexa TV version
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+# After an automatic roll back, wait three days for a fixed version.
+ExecCondition=/bin/bash -c '[ -z "$(find /var/lib/nexa/hold-updates -mtime -3 2>/dev/null)" ]'
+ExecStart=/usr/bin/bootc upgrade
+Nice=15
+IOSchedulingClass=idle

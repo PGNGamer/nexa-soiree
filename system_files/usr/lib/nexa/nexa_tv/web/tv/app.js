@@ -1,0 +1,684 @@
+'use strict';
+/* Nexa TV home screen. Every screen is a "view" with draw() and key(name).
+   The view on top of the stack gets the button presses. */
+
+const $ = s => document.querySelector(s);
+let st = null;                    // latest state from the system
+const stack = [];                 // open views, last one on top
+const waiting = new Map();
+let ws, nextId = 1;
+
+/* The system's name lives in product.json; every sentence picks it up from there. */
+const brand = s => st?.product && typeof s === 'string' ? s.replaceAll('Nexa TV', st.product.name) : s;
+
+function el(tag, props = {}, ...kids) {
+  const n = document.createElement(tag);
+  for (const [k, v] of Object.entries(props)) {
+    if (v === undefined || v === null || v === false) continue;
+    if (k === 'style') for (const [p, x] of Object.entries(v)) n.style.setProperty(p, x);
+    else if (k.startsWith('on')) n[k] = v;
+    else if (k === 'class') n.className = v;
+    else n.setAttribute(k, v === true ? '' : v);
+  }
+  n.append(...kids.flat().filter(k => k !== null && k !== undefined && k !== false).map(brand));
+  return n;
+}
+
+/* Talking to the system */
+function connect() {
+  ws = new WebSocket(`ws://${location.host}/ws${location.search}`);
+  ws.onmessage = e => {
+    const m = JSON.parse(e.data);
+    if (m.id) { const w = waiting.get(m.id); waiting.delete(m.id); m.error ? w?.no(new Error(m.error)) : w?.yes(m.result); }
+    else if (m.event === 'state') onState(m.state);
+    else if (m.event === 'key') key(m.key);
+    else if (m.event === 'toast') toast(m.text);
+    else if (m.event === 'text') current()?.text?.(m.text);
+    else if (m.event === 'erase') current()?.erase?.();
+    else if (m.event === 'menu') { closeAll(); appMenu(m.app); }
+    else if (m.event === 'paired') { if (current() instanceof PhoneCode) pop(); toast('Phone connected.'); }
+  };
+  ws.onclose = () => { for (const w of waiting.values()) w.no(new Error('Reconnecting. Try again.')); waiting.clear(); setTimeout(connect, 800); };
+}
+const ask = (op, a = {}) => new Promise((yes, no) => {
+  if (ws.readyState !== 1) return no(new Error('Reconnecting. Try again.'));
+  const id = nextId++; waiting.set(id, {yes, no}); ws.send(JSON.stringify({id, op, a}));
+});
+/* Send a request and show the reason if it is refused. */
+const go = (op, a) => ask(op, a).catch(e => { toast(e.message); throw e; });
+const quiet = p => p.catch(() => {});
+
+let toastTimer;
+function toast(text) {
+  const t = $('#toast'); t.textContent = brand(text); t.classList.add('on');
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('on'), 5200);
+}
+
+/* Views */
+const current = () => stack[stack.length - 1];
+function push(view) { stack.push(view); draw(); return view; }
+function pop() { const v = stack.pop(); v?.gone?.(); draw(); }
+function closeAll() { while (stack.length) stack.pop().gone?.(); draw(); }
+
+let shown = null;
+function draw() {
+  if (!st) return;
+  const v = current();
+  document.body.classList.toggle('panel-open', !!v);
+  home.draw();
+  const box = $('#layers');
+  if (!v) { box.replaceChildren(); shown = null; document.body.classList.remove('first'); return; }
+  const node = v.draw();
+  if (shown && shown.constructor === v.constructor) node.classList.add('still');
+  shown = v;
+  document.body.classList.toggle('first', !st.setup_done);
+  box.replaceChildren(...(st.setup_done || !(v instanceof List) ? [] : [el('div', {class: 'big-mark'}, el('img', {src: '/brand/nexa-logo.svg', alt: 'Nexa'}))]), node);
+  v.drawn?.(node);
+}
+
+function key(name) {
+  if (!st) return;
+  if (st.saver) return quiet(ask('touch'));
+  if (name === 'home') { if (st.setup_done && st.profile) closeAll(); home.i = 0; home.row = 1; return draw(); }
+  (current() || home).key(name);
+}
+
+/* Home */
+const home = {
+  i: 0, row: 1, topI: 0,
+  /* Installed apps, then the store. Kids don't get the store. */
+  get tiles() { return st.admin ? [...st.apps, STORE] : st.apps; },
+  get tops() {
+    const t = [{t: st.profile?.name || 'Choose profile', go: () => { st.profiles.length > 1 ? quiet(go('leave_profile')) : push(settings()); }}];
+    t.push({t: 'Settings', go: () => push(settings())});
+    return t;
+  },
+  draw() {
+    const apps = this.tiles, box = $('#home');
+    this.i = Math.min(this.i, Math.max(0, apps.length - 1));
+    const a = apps[this.i], art = shownArt;
+    const nodes = [el('div', {class: 'top'}, el('img', {class: 'mark', src: '/brand/nexa-logo.svg', alt: 'Nexa'}),
+      this.tops.map((t, n) => el('button', {class: this.row === 0 && n === this.topI ? 'on' : '', onclick: t.go}, t.t)),
+      el('span', {class: 'clock'}, st.clock))];
+    if (st.blocked) {
+      this.row = this.row === 0 ? 0 : 1;
+      nodes.push(el('div', {class: 'stop'}, st.blocked));
+      nodes.push(el('div', {class: 'rail'}, el('button', {class: 'name' + (this.row ? ' on' : ''), 'data-t': 'Ask for more time', onclick: moreTime}, 'Ask for more time')));
+      box.replaceChildren(...nodes);
+      return;
+    }
+    if (art) nodes.push(el('div', {class: 'label'}, el('i', {}, art.title), el('br'), [art.artist, art.date].filter(Boolean).join(', ')));
+    const rail = el('div', {class: 'rail'}, apps.map((x, n) => el('button', {
+      class: 'app' + (this.row && n === this.i ? ' on' : '') + (x.id === st.running ? ' open' : '') + (x.icon?.fills ? ' fills' : '') + (x.progress !== null ? ' away' : '') + (x === STORE ? ' store' : ''), 'aria-label': x.name,
+      onclick: () => { this.i = n; this.row = 1; openApp(x); }}, logo(x))));
+    nodes.push(rail);
+    if (a && this.row) nodes.push(el('div', {class: 'chosen'}, a.name), el('div', {class: 'hint'}, this.hint(a)));
+    if (!apps.length) nodes.push(el('div', {class: 'hint'}, 'No apps here yet. A parent can choose some in Settings, under Profiles.'));
+    const old = box.querySelector('.rail')?.style.transform || '';
+    box.replaceChildren(...nodes);
+    rail.style.transform = old;
+    this.scroll(rail);
+  },
+  hint(a) {
+    if (a === STORE) return [el('span', {}, st.apps.length ? 'Streaming, games, music and more' : 'Start here. Pick the apps you want on this screen.')];
+    const kids = [];
+    if (st.opening === a.id) kids.push('Opening');
+    else if (a.progress !== null) kids.push(el('span', {class: 'meter'}, el('b', {style: {width: Math.round(a.progress * 100) + '%'}})), a.progress ? `Installing, ${Math.round(a.progress * 100)}%` : 'Starting the install');
+    else if (a.id === st.running) kids.push('Still open. Press OK to go back to it.');
+    else if (a.kind === 'web' && !a.installed) kids.push('Ready when the web player finishes installing');
+    else if (a.about) kids.push(a.about);
+    if (st.minutes_left !== null) kids.push(`${st.minutes_left} min of screen time left`);
+    if (st.admin) kids.push(el('span', {class: 'keys'}, 'Down for options'));
+    return kids.map(k => typeof k === 'string' ? el('span', {}, k) : k);
+  },
+  scroll(rail) {
+    const on = rail.querySelector('.on'); if (!on) return;
+    const edge = parseFloat(getComputedStyle(rail).paddingLeft), now = -(new DOMMatrix(rail.style.transform || 'none').m41);
+    const l = on.offsetLeft - edge, r = on.offsetLeft + on.offsetWidth + edge * 2.2 - innerWidth;
+    const x = Math.max(0, Math.min(l, Math.max(now, r)));
+    requestAnimationFrame(() => rail.style.transform = `translateX(${-x}px)`);
+  },
+  key(k) {
+    const tiles = this.tiles, n = tiles.length;
+    if (k === 'up') this.row = 0;
+    else if (k === 'down') { if (this.row === 0) this.row = 1; else if (n && st.admin && !st.blocked && tiles[this.i] !== STORE) return appMenu(tiles[this.i].id); }
+    else if (k === 'left') this.row ? this.i = Math.max(0, this.i - 1) : this.topI = Math.max(0, this.topI - 1);
+    else if (k === 'right') this.row ? this.i = Math.min(n - 1, this.i + 1) : this.topI = Math.min(1, this.topI + 1);
+    else if (k === 'ok') { if (!this.row) return this.tops[this.topI].go(); if (st.blocked) return moreTime(); if (n) return openApp(tiles[this.i]); }
+    else if (k === 'menu') { if (n && st.admin && !st.blocked && tiles[this.i] !== STORE) return appMenu(tiles[this.i].id); }
+    else if (k === 'back') this.row = 1;
+    draw();
+  },
+};
+/* The app's own logo, or its first letter until the logo arrives. */
+const STORE = {id: 'store', name: 'App store', progress: null, installed: true};
+const BAG = 'data:image/svg+xml;utf8,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" fill="none" stroke="#fff" stroke-width="3.4" stroke-linejoin="round" stroke-linecap="round"><path d="M9 16h30l-2.4 24H11.4z"/><path d="M17 21v-6a7 7 0 0 1 14 0v6"/></svg>');
+const logo = a => a === STORE ? el('img', {src: BAG, alt: ''}) : a.icon ? el('img', {src: a.icon.src, alt: ''}) : el('span', {}, [...a.name][0].toUpperCase());
+const openApp = a => a === STORE ? push(new Store()) : quiet(go('launch', {app: a.id}));
+function moreTime() {
+  push(new List('Ask for more time', () => [15, 30, 60].map(m => ({
+    label: m === 60 ? 'One hour' : `${m} minutes`,
+    act: () => withPin('Parent PIN', pin => ask('more_time', {minutes: m, pin})).then(closeAll),
+  })), 'A parent enters the PIN to add time for today.'));
+}
+
+/* A settings list. rows() runs again whenever something changes. */
+class List {
+  constructor(title, rows, lead) { Object.assign(this, {title, rows, lead, i: 0, y: 0}); }
+  draw() {
+    this.now = this.rows().filter(Boolean);
+    this.i = Math.max(0, Math.min(this.i, this.now.length - 1));
+    const lead = typeof this.lead === 'function' ? this.lead() : this.lead;
+    return el('section', {class: 'sheet'}, el('h1', {}, typeof this.title === 'function' ? this.title() : this.title), lead && el('p', {class: 'lead'}, lead),
+      el('div', {class: 'rows'}, this.now.map((r, n) => el('div', {
+        class: 'row' + (n === this.i ? ' on' : '') + (r.gap ? ' gap' : '') + (r.off ? ' off' : ''),
+        onclick: () => { this.i = n; this.pick(); }},
+        el('span', {}, r.label), r.value !== undefined && el('span', {class: 'v'}, String(r.value)),
+        r.note && el('span', {class: 'n' + (r.always ? ' always' : '')}, r.note)))));
+  }
+  drawn(node) {
+    const box = node.querySelector('.rows'), on = box.querySelector('.on');
+    box.scrollTop = this.y;
+    if (on) {
+      const t = on.offsetTop - box.offsetTop, b = t + on.offsetHeight;
+      if (t < box.scrollTop + 40) box.scrollTop = t - 40;
+      if (b > box.scrollTop + box.clientHeight - 110) box.scrollTop = b - box.clientHeight + 110;
+    }
+    this.y = box.scrollTop;
+  }
+  pick() { const r = this.now[this.i]; if (r && !r.off && r.act) quiet(Promise.resolve(r.act())); else draw(); }
+  key(k) {
+    const n = this.now.length;
+    if (k === 'up') this.i = (this.i + n - 1) % n;
+    else if (k === 'down') this.i = (this.i + 1) % n;
+    else if (k === 'ok') return this.pick();
+    else if (k === 'back' || k === 'left') { if (!this.stay) return pop(); return; }
+    draw();
+  }
+}
+/* A list of choices with the current one marked. */
+const choose = (title, options, current, act, lead) => {
+  const v = new List(title, () => options.map(([value, label, note]) => ({label, note, value: value === current ? 'Now' : undefined,
+    act: async () => { await act(value); pop(); }})), lead);
+  v.i = Math.max(0, options.findIndex(o => o[0] === current));
+  return push(v);
+};
+const confirm = (title, lead, yes, act) => push(new List(title, () => [
+  {label: 'Cancel', act: pop}, {label: yes, act: async () => { pop(); await act(); }}], lead));
+
+/* PIN pad */
+class Pin {
+  constructor(title, done, lead) { Object.assign(this, {title, done, lead, v: '', i: 4, bad: ''}); }
+  static keys = ['1', '2', '3', '4', '5', '6', '7', '8', '9', 'Cancel', '0', 'Erase'];
+  draw() {
+    return el('section', {class: 'center'}, el('h1', {}, this.title),
+      el('p', {class: 'lead' + (this.bad ? ' bad' : '')}, this.bad || this.lead || 'Enter four digits.'),
+      el('div', {class: 'dots'}, [0, 1, 2, 3].map(n => el('b', {class: n < this.v.length ? 'f' : ''}))),
+      el('div', {class: 'keys-grid', style: {'grid-template-columns': 'repeat(3,8rem)'}},
+        Pin.keys.map((k, n) => el('button', {class: 'k' + (n === this.i ? ' on' : ''), onclick: () => { this.i = n; this.press(k); }}, k))));
+  }
+  async press(k) {
+    if (this.busy) return;
+    if (k === 'Cancel') return this.cancel();
+    if (k === 'Erase') this.v = this.v.slice(0, -1);
+    else if (this.v.length < 4) this.v += k;
+    this.bad = '';
+    draw();
+    if (this.v.length === 4) {
+      this.busy = true;
+      try { await this.done(this.v); } catch (e) { this.bad = e.message; this.v = ''; draw(); }
+      this.busy = false;
+    }
+  }
+  cancel() { pop(); this.stopped?.(); }
+  text(t) { for (const c of t) if (/\d/.test(c)) this.press(c); }
+  erase() { this.press('Erase'); }
+  key(k) {
+    if (k === 'back') return this.cancel();
+    if (k === 'ok') return this.press(Pin.keys[this.i]);
+    const d = {left: -1, right: 1, up: -3, down: 3}[k];
+    if (d && this.i + d >= 0 && this.i + d < 12 && !(Math.abs(d) === 1 && Math.floor(this.i / 3) !== Math.floor((this.i + d) / 3))) this.i += d;
+    draw();
+  }
+}
+/* Ask for the PIN if there is one, then run the request with it. */
+const withPin = (title, act, lead) => new Promise((yes, no) => {
+  if (!st.has_pin) return act().then(yes, e => { toast(e.message); no(e); });
+  const v = push(new Pin(title, async pin => { const r = await act(pin); stack.splice(stack.indexOf(v), 1); draw(); yes(r); }, lead));
+  v.stopped = () => no(new Error('stopped'));
+});
+
+/* On-screen keyboard. A real keyboard or a paired phone can type here too. */
+class Keyboard {
+  constructor(title, done, {value = '', lead = '', secret = false} = {}) { Object.assign(this, {title, done, v: value, lead, secret, r: 1, c: 0, shift: !value && !secret, sym: false, bad: ''}); }
+  get grid() {
+    const rows = this.sym ? ['1234567890', '!@#$%^&*()', '-_=+[]{};:', '\'",.<>/?\\|~`'] : ['1234567890', 'qwertyuiop', 'asdfghjkl-', 'zxcvbnm.@_'];
+    return [...rows.map(r => [...r].map(c => this.shift && !this.sym ? c.toUpperCase() : c)), ['Shift', this.sym ? 'Letters' : 'Symbols', 'Space', 'Erase', 'Done']];
+  }
+  draw() {
+    return el('section', {class: 'center'}, el('h1', {}, this.title),
+      el('p', {class: 'lead' + (this.bad ? ' bad' : '')}, this.bad || this.lead || 'You can also type on a paired phone.'),
+      el('div', {class: 'field'}, el('span', {}, this.v)),
+      el('div', {class: 'keys-grid'}, this.grid.map((row, r) => el('div', {style: {display: 'flex', gap: '.7rem'}}, row.map((k, c) =>
+        el('button', {class: 'k' + (r === this.r && c === this.c ? ' on' : ''), onclick: () => { this.r = r; this.c = c; this.press(k); }}, k))))));
+  }
+  async press(k) {
+    if (this.busy) return;
+    this.bad = '';
+    if (k === 'Shift') this.shift = !this.shift;
+    else if (k === 'Symbols' || k === 'Letters') this.sym = !this.sym;
+    else if (k === 'Erase') this.v = this.v.slice(0, -1);
+    else if (k === 'Done') {
+      this.busy = true; this.lead = this.wait || this.lead; draw();
+      try { await this.done(this.v); } catch (e) { this.bad = e.message; draw(); }
+      this.busy = false; return;
+    } else { this.v = (this.v + (k === 'Space' ? ' ' : k)).slice(0, 120); if (!this.sym && k.length === 1) this.shift = false; }
+    draw();
+  }
+  text(t) { this.v = (this.v + t).slice(0, 120); this.shift = false; this.bad = ''; draw(); }
+  erase() { this.press('Erase'); }
+  key(k) {
+    const g = this.grid, last = g.length - 1;
+    if (k === 'back') return pop();
+    if (k === 'ok') return this.press(g[this.r][this.c]);
+    if (k === 'menu') return this.press('Shift');
+    if (k === 'left') this.c = (this.c + g[this.r].length - 1) % g[this.r].length;
+    if (k === 'right') this.c = (this.c + 1) % g[this.r].length;
+    if (k === 'up' || k === 'down') {
+      const r = Math.max(0, Math.min(last, this.r + (k === 'up' ? -1 : 1)));
+      if (r !== this.r) this.c = r === last ? Math.floor(this.c / 2) : this.r === last ? this.c * 2 : this.c;
+      this.r = r; this.c = Math.min(this.c, g[r].length - 1);
+    }
+    draw();
+  }
+}
+
+/* Who's watching */
+class People {
+  constructor() { this.i = 0; }
+  draw() {
+    const people = st.profiles;
+    this.i = Math.min(this.i, people.length - 1);
+    return el('section', {class: 'center'}, el('h1', {}, 'Who’s watching?'),
+      el('div', {class: 'people'}, people.map((p, n) => el('button', {class: 'person' + (n === this.i ? ' on' : ''), style: {'--c': p.color},
+        onclick: () => { this.i = n; this.key('ok'); }}, p.name, el('small', {}, p.kid ? 'Kids' : '\u00a0')))));
+  }
+  key(k) {
+    const n = st.profiles.length;
+    if (k === 'left') this.i = Math.max(0, this.i - 1);
+    if (k === 'right') this.i = Math.min(n - 1, this.i + 1);
+    if (k === 'ok') {
+      const p = st.profiles[this.i], locked = !p.kid && st.has_pin && st.profiles.some(x => x.kid);
+      home.i = 0; home.row = 1;
+      quiet(locked ? withPin(`PIN for ${p.name}`, pin => ask('choose_profile', {id: p.id, pin})) : go('choose_profile', {id: p.id}));
+      return;
+    }
+    draw();
+  }
+}
+
+/* Phone pairing */
+class PhoneCode {
+  constructor() {
+    this.load();
+    this.timer = setInterval(() => { if (this.d && --this.d.seconds <= 0) this.load(); }, 1000);
+  }
+  async load() { try { this.d = await ask('phone_code'); } catch (e) { this.bad = e.message; } draw(); }
+  gone() { clearInterval(this.timer); quiet(ask('phone_close')); }
+  draw() {
+    return el('section', {class: 'center'}, el('h1', {}, 'Use your phone as the remote'),
+      el('p', {class: 'lead' + (this.bad ? ' bad' : '')}, this.bad || 'Join the same Wi-Fi as Nexa TV, then scan this with your phone’s camera. It works as a remote, a trackpad and a keyboard.'),
+      this.d && el('div', {class: 'phone'}, el('img', {alt: 'Pairing code', src: 'data:image/svg+xml;utf8,' + encodeURIComponent(this.d.qr)}),
+        el('div', {}, el('p', {class: 'lead'}, 'Or open this address'), el('p', {style: {'font-size': '2.2rem', 'font-weight': '600'}}, this.d.url.replace('http://', '').replace(/\/$/, '')),
+          el('p', {class: 'lead', style: {'margin-top': '2rem'}}, 'and enter this code'), el('p', {class: 'code'}, this.d.code.replace(/(...)/, '$1 ')))));
+  }
+  key(k) { if (k === 'back' || k === 'ok') pop(); }
+}
+
+/* Settings pages */
+const mins = m => m === 0 ? 'Never' : m === 60 ? '1 hour' : m === 120 ? '2 hours' : `${m} min`;
+const set = (k, value) => go('setting', {key: k, value});
+const netName = () => !st.net.online ? 'Not connected' : st.net.kind === 'ethernet' ? 'Wired' : st.net.name;
+const hz = m => `${m.height >= 2160 ? '4K' : m.height + 'p'}${m.width > 3840 ? ' wide' : ''}, ${(m.refresh / 1000).toFixed(2).replace(/\.?0+$/, '')} Hz`;
+
+function settings() {
+  return new List('Settings', () => {
+    const a = st.admin;
+    return [
+      a && {label: 'Profiles and parental controls', value: st.profiles.length, act: () => push(profilesPage())},
+      !a && {label: 'Switch profile', note: 'Most settings are for parents.', always: true, act: () => { closeAll(); return go('leave_profile'); }},
+      {label: 'Phone remote', value: st.remotes.length ? `${st.remotes.length} paired` : 'Set up', act: () => push(phonesPage())},
+      {label: 'Controllers and TV remote', value: st.controllers.length || 'None', act: () => push(controllersPage())},
+      {label: 'Internet', value: netName(), act: () => push(wifiPage())},
+      a && {label: 'Picture', value: st.screen ? hz(st.screen.mode) : 'No TV found', act: () => push(picturePage())},
+      a && {label: 'Artwork and screensaver', value: st.collections[st.settings.art_collection], act: () => push(artPage())},
+      a && {label: 'App store', value: st.apps.length ? `${st.apps.length} installed` : '', act: () => push(new Store())},
+      a && {label: 'Updates and time zone', act: () => push(systemPage())},
+      {label: 'Sleep', gap: true, act: () => { closeAll(); return go('power', {how: 'sleep'}); }},
+      {label: 'Restart', act: () => confirm('Restart Nexa TV?', 'It takes about a minute.', 'Restart', () => go('power', {how: 'restart'}))},
+      {label: 'Turn off', act: () => confirm('Turn off Nexa TV?', 'Use the PC’s power button to turn it back on.', 'Turn off', () => go('power', {how: 'off'}))},
+    ];
+  });
+}
+
+function askName(title, value, act) { push(new Keyboard(title, async v => { await act(v); pop(); }, {value})); }
+
+function newPin(done) {
+  push(new Pin('Choose a parent PIN', async first => {
+    pop();
+    push(new Pin('Enter it again', async second => {
+      if (second !== first) throw new Error('Those didn’t match. Enter the first PIN again, or cancel to start over.');
+      const save = old => ask('set_pin', {pin: first, old});
+      if (st.has_pin) { pop(); await withPin('Enter the old PIN', save); } else { await save(); pop(); }
+      toast('PIN saved.'); done?.();
+    }));
+  }, 'Parents use it to change settings and to leave a kids’ profile.'));
+}
+
+function profilesPage() {
+  return new List('Profiles and parental controls', () => [
+    ...st.profiles.map(p => ({label: p.name, value: p.kid ? 'Kids' : '', act: () => push(profilePage(p.id))})),
+    st.profiles.length < 6 && {label: 'Add a profile', gap: true, act: () => askName('Name', '', name => ask('save_profile', {name}))},
+    st.profiles.length < 6 && {label: 'Add a kids’ profile', note: 'Pick which apps it can open, daily screen time and bedtime.', act: () => {
+      const add = () => push(new Keyboard('Child’s name', async name => { const r = await ask('save_profile', {name, kid: true}); pop(); push(profilePage(r.id)); }));
+      st.has_pin ? add() : newPin(add);
+    }},
+    {label: st.has_pin ? 'Change the parent PIN' : 'Set a parent PIN', gap: true, act: () => newPin()},
+    st.has_pin && {label: 'Remove the PIN', act: () => withPin('Enter the PIN to remove it', old => ask('set_pin', {pin: '', old})).then(() => toast('PIN removed.'))},
+  ]);
+}
+
+const clock12 = t => { const [h, m] = t.split(':').map(Number); return `${h % 12 || 12}:${String(m).padStart(2, '0')} ${h < 12 ? 'AM' : 'PM'}`; };
+function profilePage(id) {
+  const find = () => st.profiles.find(p => p.id === id) || {name: '', allowed_apps: []};
+  const save = d => go('save_profile', {id, ...d});
+  const time = (title, key, from) => {
+    const b = find().bedtime || {start: '20:30', end: '07:00'}, all = [];
+    for (let i = 0; i < 12; i++) { const m = (from + i * 30) % 1440; const v = `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`; all.push([v, clock12(v)]); }
+    choose(title, all, b[key], v => save({bedtime: {...b, [key]: v}}));
+  };
+  return new List(() => find().name, () => {
+    const p = find();
+    return [
+      {label: 'Name', value: p.name, act: () => askName('Name', p.name, name => ask('save_profile', {id, name}))},
+      p.kid && {label: 'Apps', value: `${p.allowed_apps.filter(i => st.store.some(a => a.id === i && a.added)).length} allowed`, act: () => push(new List(`Apps for ${p.name}`, () => st.store.filter(a => a.added).map(a => {
+        const on = find().allowed_apps.includes(a.id);
+        return {label: a.name, value: on ? 'Allowed' : 'Off', act: () => save({allowed_apps: on ? find().allowed_apps.filter(x => x !== a.id) : [...find().allowed_apps, a.id]})};
+      }), () => st.store.some(a => a.added) ? 'This controls which apps open. For age ratings inside Netflix or Crunchyroll, set up a kids’ profile in that app too.' : 'Install some apps from the app store first.'))},
+      p.kid && {label: 'Screen time each day', value: p.daily_minutes ? mins(p.daily_minutes) : 'No limit', act: () => choose('Screen time each day', [[null, 'No limit'], ...[30, 60, 90, 120, 180, 240].map(m => [m, m < 60 || m === 90 ? `${m} min` : `${m / 60} hour${m > 60 ? 's' : ''}`])], p.daily_minutes, v => save({daily_minutes: v}))},
+      p.kid && {label: 'Bedtime', value: p.bedtime ? clock12(p.bedtime.start) : 'Off', act: () => p.bedtime ? time('Apps close at', 'start', 18 * 60 + 30) : save({bedtime: {start: '20:30', end: '07:00'}})},
+      p.kid && p.bedtime && {label: 'Apps open again', value: clock12(p.bedtime.end), act: () => time('Apps open again at', 'end', 5 * 60)},
+      p.kid && p.bedtime && {label: 'Turn bedtime off', act: () => save({bedtime: null})},
+      id !== st.profile?.id && {label: 'Delete this profile', gap: true, act: () => confirm(`Delete ${p.name}?`, 'This also signs it out of its streaming apps.', 'Delete', async () => { await go('delete_profile', {id}); pop(); })},
+    ];
+  });
+}
+
+function phonesPage() {
+  return new List('Phone remote', () => [
+    {label: 'Pair a phone', act: () => push(new PhoneCode())},
+    ...st.remotes.map((r, n) => ({label: r.name, value: r.added, gap: !n, off: !st.admin, note: 'Press OK to remove it', act: () => confirm(`Remove ${r.name}?`, 'It stops working as a remote until you pair it again.', 'Remove', () => go('forget_phone', {id: r.id}))})),
+  ], 'Paired phones can control the TV from anywhere on your home network.');
+}
+
+function controllersPage() {
+  let found = null, busy = false;
+  return new List('Controllers and TV remote', () => [
+    ...st.controllers.map(c => ({label: c.name, value: c.kind === 'remote' ? 'TV remote' : 'Controller'})),
+    {label: busy ? 'Searching, about 15 seconds' : 'Pair a Bluetooth controller', gap: !!st.controllers.length, off: busy, note: 'Hold the controller’s pairing button until its light blinks fast.',
+      act: async () => { busy = true; draw(); try { found = await go('find_controllers'); } finally { busy = false; draw(); } }},
+    ...(found || []).filter(f => !f.connected).map(f => ({label: f.name, value: 'Connect', act: async () => { toast(`Connecting to ${f.name}.`); await go('pair_controller', {mac: f.mac}); toast(`${f.name} connected.`); found = null; draw(); }})),
+    found && !found.length && {label: 'Nothing found', off: true},
+    {label: 'Using your TV’s remote', gap: true, note: 'The TV needs HDMI-CEC switched on (Samsung calls it Anynet+), and the PC needs an adapter that carries it. Hold Back, or press it three times, to come home.', always: true},
+  ]);
+}
+
+function wifiPage() {
+  let nets = null;
+  const load = () => ask('wifi_list').then(r => { nets = r; draw(); }, () => { nets = []; draw(); });
+  if (st.net.wifi) load(); else nets = [];
+  return new List('Internet', () => [
+    ...(nets || []).map(n => ({label: n.ssid, value: n.active ? 'Connected' : n.signal > 66 ? 'Strong' : n.signal > 33 ? 'Good' : 'Weak', act: async () => {
+      if (n.active) return;
+      const join = async password => { await ask('wifi_join', {ssid: n.ssid, password}); toast(`Connected to ${n.ssid}.`); };
+      if (!n.secure) return join().catch(e => toast(e.message));
+      const k = new Keyboard(`Password for ${n.ssid}`, async v => { await join(v); pop(); load(); }, {secret: true});
+      k.wait = 'Connecting.'; push(k);
+    }})),
+    nets === null && {label: 'Looking for networks', off: true},
+    nets && st.net.wifi && {label: 'Look again', gap: true, act: () => { nets = null; draw(); load(); }},
+    nets && !st.net.wifi && {label: 'No Wi-Fi hardware found', off: true, note: 'Plug in a network cable.', always: true},
+  ], () => st.net.online ? `Connected: ${netName()}` : 'Not connected');
+}
+
+function picturePage() {
+  const matching = [['auto', 'When it helps', 'Only switches if the video would look uneven, so the screen rarely goes black.'], ['exact', 'Always exact', 'Matches every video exactly. The screen goes black for a second when a show starts.'], ['off', 'Off', 'Stays at the TV’s fastest rate.']];
+  return new List('Picture', () => [
+    {label: 'Resolution', value: hz(st.screen?.chosen || st.screen?.mode || {height: 0, refresh: 0}), act: () => push(new List('Resolution', () => [
+      {label: 'Best available', value: st.screen?.chosen ? undefined : 'Now', act: () => tryMode(null)},
+      ...(st.screen?.modes || []).map(m => ({label: hz(m), value: st.screen.chosen && JSON.stringify(st.screen.chosen) === JSON.stringify(m) ? 'Now' : undefined, act: () => tryMode(m)})),
+    ], 'If the picture disappears, wait 15 seconds and it comes back.'))},
+    {label: 'Match the video’s frame rate', value: matching.find(m => m[0] === st.settings.match_refresh)[1], act: () => choose('Match the video’s frame rate', matching, st.settings.match_refresh, v => set('match_refresh', v))},
+    {label: 'Variable refresh rate in games', value: st.settings.vrr ? 'On' : 'Off', note: 'Smoother games on TVs with FreeSync or VRR.', act: () => set('vrr', !st.settings.vrr)},
+  ], st.screen?.name);
+}
+async function tryMode(mode) {
+  await go('try_mode', {mode});
+  let left = 14, t;
+  const v = push(new List('Keep this picture?', () => [
+    {label: 'Keep it', act: async () => { await go('keep_mode'); pop(); }}], () => `Going back in ${left} seconds.`));
+  v.gone = () => clearInterval(t);
+  t = setInterval(() => { if (--left <= 0) { if (current() === v) pop(); } else if (current() === v) draw(); }, 1000);
+}
+
+function artPage() {
+  const s = () => st.settings; let busy = false;
+  return new List('Artwork and screensaver', () => [
+    {label: 'Collection', value: st.collections[s().art_collection], act: () => choose('Collection', Object.entries(st.collections), s().art_collection, v => set('art_collection', v))},
+    {label: 'Start the screensaver after', value: mins(s().screensaver_minutes), act: () => choose('Start the screensaver after', [2, 5, 10, 20, 30, 0].map(m => [m, mins(m)]), s().screensaver_minutes, v => set('screensaver_minutes', v))},
+    {label: 'Change the picture every', value: s().art_seconds < 60 ? '30 seconds' : `${Math.round(s().art_seconds / 60 * 10) / 10} min`, act: () => choose('Change the picture every', [[30, '30 seconds'], [90, '1.5 min'], [300, '5 min'], [900, '15 min']], s().art_seconds, v => set('art_seconds', v))},
+    {label: 'Turn the screen off after', value: mins(s().screen_off_minutes), note: 'Saves power and protects OLED screens.', act: () => choose('Turn the screen off after', [15, 30, 60, 120, 0].map(m => [m, mins(m)]), s().screen_off_minutes, v => set('screen_off_minutes', v))},
+    {label: 'Show the screensaver now', gap: true, act: () => { closeAll(); return go('start_saver'); }},
+    {label: busy ? 'Downloading' : 'Get new artwork', off: busy || !st.net.online, act: async () => { busy = true; draw(); try { const r = await go('new_art'); toast(r.added ? `Added ${r.added} pictures.` : 'No new pictures this time.'); } finally { busy = false; draw(); } }},
+  ], 'Paintings come from The Metropolitan Museum of Art’s open collection.');
+}
+
+const addSite = () => push(new Keyboard('Website address', async url => {
+  const r = await ask('add_site', {url}); pop(); toast(`${r.name} is on your home screen.`);
+}, {lead: 'For example, vimeo.com', secret: true}));
+
+/* App store: one row of logos per category, the same way the home screen works */
+class Store {
+  constructor() { this.r = 1; this.c = {}; this.hits = null; quiet(ask('open_store')); }
+  get rows() {
+    const cats = [...new Set(st.store.map(a => a.cat))];
+    return [
+      {title: null, items: [{word: this.hits ? `Search again` : 'Search all apps', act: () => this.search()}, {word: 'Add a website', act: addSite}]},
+      ...(this.hits ? [{title: this.hits.length ? `Results for “${this.query}”` : `Nothing found for “${this.query}”`, items: this.hits.map(h => {
+        const a = h.id && st.store.find(x => x.id === h.id);
+        return a || {...h, id: null, hit: h, icon: null, added: false, progress: null};
+      })}] : []),
+      ...cats.map(t => ({title: t, items: st.store.filter(a => a.cat === t)})),
+    ].filter(r => r.items.length || r.title);
+  }
+  search() {
+    const k = new Keyboard('Search all apps', async q => { this.hits = await ask('search_store', {q}); this.query = q.trim(); this.r = 1; this.c = {}; pop(); }, {lead: 'Searches thousands of Linux apps. Many are made for a mouse and keyboard.', secret: true});
+    k.wait = 'Searching.'; push(k);
+  }
+  at(r) { return Math.min(this.c[r] || 0, Math.max(0, this.rows[r].items.length - 1)); }
+  draw() {
+    const rows = this.rows; this.r = Math.min(this.r, rows.length - 1);
+    const now = rows[this.r].items[this.at(this.r)];
+    return el('section', {class: 'store-page'}, el('h1', {}, 'App store'),
+      el('div', {class: 'shelves'}, rows.map((row, r) => el('div', {class: 'shelf' + (r === this.r ? ' here' : '')}, row.title && el('h2', {}, row.title),
+        el('div', {class: 'line'}, row.items.map((a, c) => {
+          const on = r === this.r && c === this.at(r) ? ' on' : '', click = () => { this.r = r; this.c[r] = c; this.pick(); };
+          return a.word ? el('button', {class: 'word' + on, onclick: click}, a.word)
+            : el('button', {class: 'app' + on + (a.icon?.fills ? ' fills' : '') + (a.added ? ' have' : ''), 'aria-label': a.name, onclick: click}, logo(a));
+        }))))),
+      el('div', {class: 'about'}, now && !now.word && [el('div', {class: 'chosen'}, now.name), el('div', {class: 'hint'}, this.hint(now).map(t => typeof t === 'string' ? el('span', {}, t) : t))]));
+  }
+  hint(a) {
+    const out = [];
+    if (a.progress !== null && a.kind !== 'web') out.push(el('span', {class: 'meter'}, el('b', {style: {width: Math.round(a.progress * 100) + '%'}})), `Installing, ${Math.round(a.progress * 100)}%`);
+    else out.push(el('b', {}, a.added ? 'Installed. OK to open' : 'OK to install'));
+    if (a.about) out.push(a.about);
+    if (a.hit && !a.verified) out.push(el('span', {class: 'keys'}, 'Not verified by its maker'));
+    return out;
+  }
+  drawn(node) {
+    const box = node.querySelector('.shelves'), here = box.querySelector('.here'), on = box.querySelector('.on');
+    const y = Math.max(0, Math.min(here.offsetTop - box.clientHeight * .28, box.scrollHeight - box.clientHeight));
+    box.scrollTop = this.y ?? y; box.scrollTo({top: y, behavior: matchMedia('(prefers-reduced-motion:reduce)').matches ? 'auto' : 'smooth'}); this.y = y;
+    const line = on?.parentElement; if (line) line.scrollLeft = on.offsetLeft - line.clientWidth * .7;
+  }
+  pick() {
+    const a = this.rows[this.r].items[this.at(this.r)];
+    if (!a) return;
+    if (a.word) return a.act();
+    if (a.hit) return confirm(`Install ${a.name}?`, a.verified ? a.about : `${a.about} Its maker hasn’t verified this package.`, 'Install', () => go('add_found', {flatpak: a.flatpak}).then(r => { a.hit.id = r.id; }));
+    if (!a.added) { if (a.progress === null || a.kind === 'web') quiet(go('add_app', {app: a.id})); return draw(); }
+    closeAll(); openApp(a);
+  }
+  key(k) {
+    const rows = this.rows, n = rows[this.r].items.length;
+    if (k === 'back') return pop();
+    if (k === 'ok') return this.pick();
+    if (k === 'menu') { const a = rows[this.r].items[this.at(this.r)]; if (a?.added) return appMenu(a.id); }
+    if (k === 'up') this.r = Math.max(0, this.r - 1);
+    if (k === 'down') this.r = Math.min(rows.length - 1, this.r + 1);
+    if (k === 'left') this.c[this.r] = Math.max(0, this.at(this.r) - 1);
+    if (k === 'right') this.c[this.r] = Math.min(n - 1, this.at(this.r) + 1);
+    draw();
+  }
+}
+function appMenu(id) {
+  const find = () => st.store.find(a => a.id === id);
+  if (!find()) return;
+  push(new List(() => find()?.name || '', () => {
+    const a = find(); if (!a) return [{label: 'Back', act: pop}];
+    return [
+      {label: 'Open', act: () => { closeAll(); return openApp(a); }},
+      st.running === id && {label: 'Close', act: async () => { pop(); await go('close'); }},
+      !a.auto_hz && a.kind !== 'game' && {label: 'Refresh rate', value: a.hz ? `${a.hz} Hz` : 'Fastest', note: 'Nexa TV can’t see this app’s frame rate, so pick one. 24 suits movies.', act: () => choose('Refresh rate', [[null, 'Fastest'], [24, '24 Hz for movies'], [25, '25 Hz'], [50, '50 Hz'], [60, '60 Hz']], a.hz, h => go('app_hz', {app: id, hz: h}))},
+      st.admin && {label: 'Uninstall', gap: true, act: () => confirm(`Uninstall ${a.name}?`, a.custom && a.kind === 'web' ? 'You can add the website again later.' : 'You can get it back from the app store.', 'Uninstall', async () => { pop(); await go('remove_app', {app: id}); toast(`${a.name} uninstalled.`); })},
+    ];
+  }));
+}
+
+function systemPage() {
+  let busy = false, zones = null;
+  return new List('Updates and time zone', () => [
+    {label: 'Installed version', value: st.os.supported ? st.os.current.version || st.os.current.date : 'Unknown'},
+    st.os.waiting ? {label: 'Restart to finish updating', note: 'Your apps and sign-ins stay as they are.', act: () => go('power', {how: 'restart'})}
+      : {label: busy ? 'Checking. You can keep using Nexa TV.' : 'Check for updates', off: busy, note: 'Nexa TV also checks by itself every night.', act: async () => { busy = true; draw(); try { const r = await go('check_updates'); toast(r.waiting ? 'Update ready. Restart to finish.' : 'Nexa TV is up to date.'); } finally { busy = false; draw(); } }},
+    st.os.previous && {label: 'Go back to the previous version', value: st.os.previous.date, act: () => confirm('Go back a version?', 'Nexa TV restarts on the earlier version. Your apps and sign-ins stay.', 'Go back', () => go('roll_back'))},
+    {label: 'Time zone', gap: true, act: async () => {
+      zones = zones || await go('time_zones');
+      const areas = [...new Set(zones.map(z => z.split('/')[0]))];
+      push(new List('Time zone', () => areas.map(a => ({label: a, act: () => push(new List(a, () => zones.filter(z => z.startsWith(a + '/')).map(z => ({label: z.slice(a.length + 1).replace(/_/g, ' ').replace(/\//g, ', '), act: async () => { await go('time_zone', {zone: z}); pop(); pop(); toast('Time zone changed.'); }}))))}))));
+    }},
+  ]);
+}
+
+/* First start */
+function setup() {
+  const v = new List('Welcome to Nexa TV', () => {
+    const named = st.profiles.length > 0;
+    return [
+      {label: 'Internet', value: netName(), act: () => push(wifiPage())},
+      {label: 'Your name', value: named ? st.profiles[0].name : 'Add', act: () => askName('Your name', named ? st.profiles[0].name : '', name => ask('save_profile', {id: st.profiles[0]?.id, name}))},
+      {label: 'Phone remote', value: st.remotes.length ? 'Paired' : 'Optional', note: 'Makes signing in to your apps much easier.', act: () => push(new PhoneCode())},
+      {label: 'Start watching', gap: true, off: !named, note: named ? undefined : 'Add your name first.', always: true, act: async () => { await go('finish_setup'); closeAll(); }},
+    ];
+  }, () => st.browser_ready ? 'Everything is installed.' : st.browser_progress !== null ? `Getting the web player ready, ${Math.round(st.browser_progress * 100)}%. You can carry on.` : 'Connect to the internet so Nexa TV can fetch its web player.');
+  v.stay = true;
+  return v;
+}
+
+/* Artwork */
+let shownArt = null, artList = '', saverTimer, order = [];
+const shuffle = a => { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
+function nextArt() {
+  if (!st?.art.length) return null;
+  order = order.filter(s => st.art.some(a => a.src === s) && s !== shownArt?.src);
+  if (!order.length) order = shuffle(st.art.map(a => a.src).filter(s => s !== shownArt?.src || st.art.length === 1));
+  const src = order.shift();
+  return st.art.find(a => a.src === src);
+}
+function swap(box, src, before) {
+  const img = el('img', {src, alt: ''});
+  before?.(img);
+  img.decode().then(() => {
+    box.prepend(...box.querySelectorAll('img'), img);
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      img.classList.add('on');
+      setTimeout(() => box.querySelectorAll('img').forEach(o => o !== img && o.remove()), 3200);
+    }));
+  }, () => img.remove());
+}
+function paint(a) {
+  if (!a) return;
+  shownArt = a;
+  document.documentElement.style.setProperty('--accent', a.accent);
+  document.documentElement.style.setProperty('--dark', a.dark);
+  swap($('#art'), a.src);
+}
+function saverFrame() {
+  const a = nextArt() || shownArt, box = $('#saver'); if (!a) return;
+  shownArt = a;
+  const t = st.settings.art_seconds;
+  swap(box, a.src, img => { img.style.setProperty('--t', t + 4 + 's'); img.style.setProperty('--dx', Math.random() < .5 ? '1.4%' : '-1.4%'); img.style.setProperty('--dy', Math.random() < .5 ? '1%' : '-1%'); });
+  box.querySelectorAll('.plaque,.clock,.veil').forEach(n => n.remove());
+  box.append(el('div', {class: 'veil'}), el('div', {class: 'plaque'}, el('i', {}, a.title), [a.artist, a.date].filter(Boolean).join(', ')), el('div', {class: 'clock'}, st.clock));
+  box.classList.toggle('flip');              // swap sides so nothing burns in
+}
+function showSaver(on) {
+  const box = $('#saver');
+  if (on === !box.hidden) { const c = box.querySelector('.clock'); if (c) c.textContent = st.clock; return; }
+  clearInterval(saverTimer);
+  box.hidden = !on;
+  if (on) { saverFrame(); saverTimer = setInterval(saverFrame, st.settings.art_seconds * 1000); }
+  else { box.replaceChildren(); paint(shownArt); }
+}
+setInterval(() => { if (st && !st.saver && st.front === 'home' && !stack.length) { paint(nextArt()); draw(); } }, 20 * 60 * 1000);
+
+function onState(s) {
+  const first = !st; st = s;
+  const list = s.art.map(a => a.src).join();
+  if (first || (list !== artList && !s.art.some(a => a.src === shownArt?.src))) paint(nextArt());
+  artList = list;
+  const people = stack.find(v => v instanceof People), first_run = stack.find(v => v.stay);
+  if (!s.setup_done && !first_run) { stack.length = 0; stack.push(setup()); }
+  else if (s.setup_done && first_run) stack.length = 0;
+  else if (s.setup_done && !s.profile && !people) { closeAll(); stack.push(new People()); }
+  else if (s.profile && people) { stack.splice(stack.indexOf(people), 1); }
+  showSaver(s.saver);
+  draw();
+  if (first) { document.title = s.product.name; setTimeout(() => $('#splash').classList.add('done'), 1500); }
+}
+
+/* A keyboard or air mouse plugged into the PC */
+const KEYS = {ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right', Enter: 'ok', Escape: 'back', ContextMenu: 'menu', F10: 'menu', Home: 'home', BrowserHome: 'home', BrowserBack: 'back'};
+let touched = 0;
+const someoneIsHere = () => { if (Date.now() - touched > 4000) { touched = Date.now(); quiet(ask('touch')); } };
+addEventListener('keydown', e => {
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
+  const wasSaver = st?.saver; someoneIsHere(); if (wasSaver) return e.preventDefault();
+  const v = current();
+  if (v?.text) {
+    if (e.key === 'Backspace') { e.preventDefault(); return v.erase(); }
+    if (e.key.length === 1) { e.preventDefault(); return v.text(e.key); }
+    if (e.key === 'Enter' && v instanceof Keyboard && v.typed) { e.preventDefault(); return v.press('Done'); }
+  }
+  const k = KEYS[e.key] || (e.key === 'Backspace' ? 'back' : null);
+  if (k) { e.preventDefault(); key(k); }
+});
+let mouseTimer;
+addEventListener('mousemove', e => {
+  if (!e.movementX && !e.movementY) return;
+  document.body.classList.add('mouse'); clearTimeout(mouseTimer); mouseTimer = setTimeout(() => document.body.classList.remove('mouse'), 2500);
+  someoneIsHere();
+});
+addEventListener('contextmenu', e => { e.preventDefault(); });
+connect();

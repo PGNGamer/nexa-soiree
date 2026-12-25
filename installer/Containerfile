@@ -1,0 +1,43 @@
+# The USB installer. Starts Fedora's installer and copies Nexa Soirée to the
+# drive YOU pick on screen. It never picks or erases a drive by itself.
+ARG FEDORA=45
+FROM quay.io/fedora/fedora-bootc:${FEDORA}
+# The OS image to install, and where installed PCs get their updates from
+ARG IMAGE
+RUN dnf install -qy anaconda anaconda-install-img-deps anaconda-dracut \
+        dracut-config-generic dracut-network net-tools grub2-efi-x64-cdboot plymouth jq \
+        default-fonts-core-sans default-fonts-other-sans google-noto-sans-cjk-fonts \
+        xorrisofs squashfs-tools && \
+    dnf clean all && \
+    mkdir -p /boot/efi && cp -ra /usr/lib/efi/*/*/EFI /boot/efi
+RUN mkdir -p /usr/lib/image-builder/bootc
+COPY <<'EOT' /usr/lib/image-builder/bootc/iso.yaml
+label: "NexaSoiree"
+grub2:
+  timeout: 5
+  entries:
+    - name: "Install Nexa Soiree"
+      linux: ${kernelpath} ${root} inst.graphical quiet
+      initrd: ${initrdpath}
+    - name: "Install Nexa Soiree (basic graphics)"
+      linux: ${kernelpath} ${root} inst.graphical nomodeset
+      initrd: ${initrdpath}
+EOT
+RUN test -n "${IMAGE}" && \
+    echo "bootc --source-imgref containers-storage:${IMAGE} --target-imgref ${IMAGE}" \
+        > /usr/share/anaconda/interactive-defaults.ks
+# What Fedora's own tools do to make the installer start
+RUN echo "install:x:0:0:root:/root:/usr/libexec/anaconda/run-anaconda" >> /etc/passwd && \
+    echo "install::14438:0:99999:7:::" >> /etc/shadow && \
+    passwd -d root && \
+    mv /usr/share/anaconda/list-harddrives-stub /usr/bin/list-harddrives && \
+    mv /etc/yum.repos.d /etc/anaconda.repos.d && \
+    ln -sf /lib/systemd/system/anaconda.target /etc/systemd/system/default.target && \
+    rm -f /usr/lib/systemd/system-generators/systemd-gpt-auto-generator && \
+    ln -sf /usr/lib/systemd/system/anaconda-shell@.service /usr/lib/systemd/system/autovt@.service && \
+    mkdir -p /usr/lib/systemd/logind.conf.d && \
+    printf '[Login]\nReserveVT=2\n' > /usr/lib/systemd/logind.conf.d/anaconda-shell.conf
+RUN mkdir -p "$(realpath -m /root)" && \
+    kernel=$(kernel-install list --json pretty | jq -r '.[] | select(.has_kernel == true) | .version') && \
+    DRACUT_NO_XATTR=1 dracut --force --zstd --reproducible --no-hostonly --add anaconda \
+        "/usr/lib/modules/${kernel}/initramfs.img" "${kernel}"

@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content">
+<meta name="theme-color" content="#000000">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>Nexa remote</title>
+<link rel="icon" href="/brand/nexa-logo.svg">
+<link rel="apple-touch-icon" href="/brand/icon-512.png">
+<link rel="stylesheet" href="/fonts/fonts.css">
+<link rel="stylesheet" href="/remote/remote.css">
+</head>
+<body>
+<form id="pair" hidden>
+  <img src="/brand/nexa-logo.svg" alt="Nexa">
+  <h1>Connect to your TV</h1>
+  <p>On the TV, open Settings, then Phone remote. Enter the code it shows.</p>
+  <label for="code">Code</label>
+  <input id="code" inputmode="numeric" autocomplete="off" maxlength="7" placeholder="000 000">
+  <label for="name">Name for this phone</label>
+  <input id="name" autocomplete="off" maxlength="40">
+  <button class="main">Connect</button>
+  <p id="why" role="alert"></p>
+</form>
+<main id="remote" hidden>
+  <header><img src="/brand/nexa-logo.svg" alt="Nexa"><span id="now"></span><button data-tab="keys" class="on">Remote</button><button data-tab="pad">Trackpad</button></header>
+  <nav id="apps" aria-label="Apps"></nav>
+  <section id="keys">
+    <div class="ring">
+      <button data-a="up" aria-label="Up"><i></i></button><button data-a="left" aria-label="Left"><i></i></button>
+      <button data-a="ok">OK</button>
+      <button data-a="right" aria-label="Right"><i></i></button><button data-a="down" aria-label="Down"><i></i></button>
+    </div>
+  </section>
+  <section id="pad" hidden><div id="touch">Slide to move, tap to click, two fingers to scroll</div></section>
+  <div class="rowkeys"><button data-a="back">Back</button><button data-a="home">Home</button><button data-a="menu">Options</button></div>
+  <div class="rowkeys"><button data-a="rewind">Rewind</button><button data-a="playpause">Play/pause</button><button data-a="forward">Forward</button></div>
+  <div class="rowkeys"><button data-a="volume_down">Vol down</button><button data-a="mute">Mute</button><button data-a="volume_up">Vol up</button></div>
+  <form id="typing"><input id="text" aria-label="Type on the TV" placeholder="Type on the TV" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false"><button>Send</button><button type="button" id="erase">Erase</button></form>
+  <p id="note" role="status"></p>
+</main>
+<script src="/remote/remote.js"></script>
+</body>
+</html>

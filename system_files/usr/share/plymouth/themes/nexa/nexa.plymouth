@@ -1,0 +1,8 @@
+[Plymouth Theme]
+Name=Nexa
+Description=The Nexa logo on black
+ModuleName=script
+
+[script]
+ImageDir=/usr/share/plymouth/themes/nexa
+ScriptFile=/usr/share/plymouth/themes/nexa/nexa.script

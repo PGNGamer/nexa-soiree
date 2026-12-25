@@ -1,0 +1,9 @@
+#!/bin/bash
+# Starts the TV session. Run by nexa-session.service.
+export XDG_CURRENT_DESKTOP=sway XDG_SESSION_TYPE=wayland
+args=(--config /etc/nexa/sway.conf)
+if [ -e /proc/driver/nvidia/version ]; then
+    args+=(--unsupported-gpu)
+    export GBM_BACKEND=nvidia-drm __GLX_VENDOR_LIBRARY_NAME=nvidia LIBVA_DRIVER_NAME=nvidia
+fi
+exec sway "${args[@]}"

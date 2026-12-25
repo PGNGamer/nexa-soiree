@@ -1,0 +1,10 @@
+[Unit]
+Description=Nexa TV
+StartLimitIntervalSec=0
+
+[Service]
+Environment=PYTHONPATH=/usr/lib/nexa PYTHONDONTWRITEBYTECODE=1
+ExecStart=/usr/bin/python3 -m nexa_tv
+Restart=always
+RestartSec=2
+TimeoutStopSec=20

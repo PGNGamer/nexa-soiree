@@ -1,0 +1,1 @@
+nexa ALL=(root) NOPASSWD: /usr/libexec/nexa/nexa-system status, /usr/libexec/nexa/nexa-system update, /usr/libexec/nexa/nexa-system rollback, /usr/libexec/nexa/nexa-system healthy

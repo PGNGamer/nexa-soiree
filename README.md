@@ -1,2 +1,84 @@
-# nexa-soiree
-HTPC OS for Nexa Computers
+# Nexa Soirée
+
+A TV operating system from Nexa. It starts straight into a dark, art-focused home
+screen, with an app store, Steam, kids' profiles and your phone as a remote.
+It is built on Fedora 45 and updates itself.
+
+**Status: first version.** The home screen, app store, phone remote, parental
+controls and refresh rate matching have been tested in the real window manager.
+The finished installer has not been run on a PC yet, so try it on an empty drive.
+
+## Make the USB installer
+
+You need a free GitHub account. GitHub does the building.
+
+1. On github.com, make a new **public** repository named `nexa-soiree`.
+2. Upload everything in this folder to it, including the hidden `.github` folder.
+   GitHub Desktop is the easiest way, because the website can skip hidden folders.
+3. Open the **Actions** tab, choose **Build Nexa Soirée**, then **Run workflow**.
+   For an NVIDIA graphics card, also tick the NVIDIA box.
+4. When it has a green check, open the run and download the installer at the bottom.
+   It is a zip with an `.iso` file inside.
+5. On your GitHub profile, open **Packages**, then `nexa-soiree`, then
+   **Package settings**, and set it to **Public**. The TV gets its updates from there.
+6. Write the `.iso` to a USB drive of 16 GB or more with Fedora Media Writer or
+   balenaEtcher. This erases the USB drive.
+
+## Install it
+
+**Installing erases the drive you pick.** Unplug every drive that holds files you
+want to keep before you start.
+
+1. In the PC's BIOS, turn Secure Boot off if you use the NVIDIA version.
+2. Start from the USB drive and choose **Install Nexa Soiree**.
+3. Pick the drive and your time zone. Make an administrator account too. The TV never
+   asks for it, but it lets you fix things from a keyboard (Ctrl+Alt+F3).
+4. Restart, remove the USB drive, and follow the welcome screen.
+
+## 4K at 120 Hz
+
+- **DisplayPort on the PC** (such as the Gigabyte B850 AORUS Elite WIFI7): use an
+  active DisplayPort 1.4 to HDMI 2.1 adapter into the TV.
+- **HDMI on an AMD PC**: needs Linux 7.4 or newer to work without extra settings.
+  Nexa Soirée gets it when Fedora ships it.
+- On the TV, switch on the HDMI port's high-bandwidth mode. Samsung calls it
+  Input Signal Plus.
+
+## Controls
+
+| | Gamepad | TV remote | Phone |
+|---|---|---|---|
+| Move, choose | D-pad, A | Arrows, OK | Arrows, OK |
+| Back | B | Back | Back |
+| Home | Guide (hold it in games) | Hold Back, or press it three times | Home |
+| App options | Y or Start, or Down on a logo | Down on a logo | Options |
+| Pointer | Left stick | | Trackpad |
+
+A TV remote works through HDMI-CEC. Switch it on in the TV (Samsung: Anynet+). The PC
+also needs an adapter that carries it, such as a Pulse-Eight USB-CEC adapter.
+
+## Good to know
+
+- Netflix plays up to 1080p on Linux. Disney+ and Prime Video are limited to about
+  480p. Those limits are set by the services.
+- YouTube uses VacuumTube, an unofficial app that shows YouTube's own TV interface.
+  Its ad blocker is off to begin with. You can change that in its settings.
+- Kids' profiles control which apps open, for how long, and bedtime. They can't filter
+  shows inside an app, so set up a kids' profile in Netflix and Crunchyroll too.
+- The phone remote is not encrypted. Use it on a home network you trust.
+
+## Change things
+
+| What | Where |
+|---|---|
+| Name | `system_files/usr/lib/nexa/nexa_tv/product.json` |
+| Apps in the store | `system_files/usr/lib/nexa/nexa_tv/apps.json` |
+| Look of the home screen | `system_files/usr/lib/nexa/nexa_tv/web/tv/` |
+| Logo and boot screen | `branding/`, `system_files/usr/share/plymouth/themes/nexa/` |
+| Programs included | `build_files/build.sh` |
+
+Upload a change and GitHub builds a new version. The TV downloads it overnight and
+uses it after the next restart. If a new version fails to start three times, the TV
+goes back to the one before by itself.
+
+Run the tests with `python3 -m pytest tests`.

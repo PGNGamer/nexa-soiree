@@ -1,0 +1,8 @@
+[Unit]
+Description=TV remote support on %I
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/nexa/nexa-cec %I
+Restart=on-failure
+RestartSec=5

@@ -1,0 +1,81 @@
+# Nexa boot screen: the logo fades in on black with a thin progress line below.
+# The home screen opens on the same picture, so start-up looks like one step.
+
+Window.SetBackgroundTopColor(0, 0, 0);
+Window.SetBackgroundBottomColor(0, 0, 0);
+
+w = Window.GetWidth();
+h = Window.GetHeight();
+left = Window.GetX();
+above = Window.GetY();
+
+source = Image("logo.png");
+logo.height = Math.Int(h * 0.20);
+logo.width = Math.Int(logo.height * source.GetWidth() / source.GetHeight());
+logo.image = source.Scale(logo.width, logo.height);
+logo.sprite = Sprite(logo.image);
+logo.sprite.SetPosition(left + Math.Int((w - logo.width) / 2), above + Math.Int((h - logo.height) / 2), 10);
+logo.sprite.SetOpacity(0);
+
+bar.width = logo.width;
+bar.height = Math.Int(h / 360);
+if (bar.height < 2) bar.height = 2;
+bar.x = left + Math.Int((w - bar.width) / 2);
+bar.y = above + Math.Int(h * 0.70);
+white = Image("white.png");
+blue = Image("blue.png");
+bar.track = Sprite(white.Scale(bar.width, bar.height));
+bar.track.SetPosition(bar.x, bar.y, 10);
+bar.track.SetOpacity(0);
+bar.fill = Sprite();
+bar.fill.SetPosition(bar.x, bar.y, 11);
+
+ticks = 0;
+progress = 0;
+drawn = 0;
+
+fun refresh() {
+    global.ticks++;
+    seen = ticks / 30;
+    if (seen > 1) seen = 1;
+    logo.sprite.SetOpacity(seen);
+    if (ticks > 60) bar.track.SetOpacity(0.16);
+
+    width = Math.Int(bar.width * progress);
+    if (ticks > 60 && width > drawn) {
+        # Ease towards the real figure so the line never jumps.
+        step = Math.Int((width - drawn) / 12);
+        if (step < 1) step = 1;
+        global.drawn += step;
+        bar.fill.SetImage(blue.Scale(drawn, bar.height));
+    }
+}
+Plymouth.SetRefreshFunction(refresh);
+
+fun boot_progress(duration, amount) {
+    global.progress = amount;
+}
+if (Plymouth.GetMode() == "boot") Plymouth.SetBootProgressFunction(boot_progress);
+
+fun updates_progress(amount) {
+    global.progress = amount / 100;
+}
+Plymouth.SetSystemUpdateFunction(updates_progress);
+
+# Only used if the disk was encrypted during installation.
+prompt.sprite = Sprite();
+fun line(text) {
+    image = Image.Text(text, 1, 1, 1, 1, "Sans " + Math.Int(h / 60));
+    prompt.sprite.SetImage(image);
+    prompt.sprite.SetPosition(left + Math.Int((w - image.GetWidth()) / 2), above + Math.Int(h * 0.78), 12);
+}
+fun password(text, count) {
+    dots = "";
+    for (i = 0; i < count; i++) dots += "* ";
+    line("Disk password:  " + dots);
+}
+Plymouth.SetDisplayPasswordFunction(password);
+fun message(text) { line(text); }
+Plymouth.SetMessageFunction(message);
+fun normal() { prompt.sprite.SetImage(Image.Text("", 1, 1, 1)); }
+Plymouth.SetDisplayNormalFunction(normal);

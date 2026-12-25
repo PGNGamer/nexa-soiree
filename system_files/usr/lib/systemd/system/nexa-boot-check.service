@@ -1,0 +1,11 @@
+[Unit]
+Description=Nexa TV start-up check
+After=local-fs.target ostree-remount.service
+Before=nexa-session.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/nexa/nexa-boot-check
+
+[Install]
+WantedBy=multi-user.target

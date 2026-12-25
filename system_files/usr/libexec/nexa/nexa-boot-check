@@ -1,0 +1,28 @@
+#!/bin/bash
+# If a new version fails to reach the home screen three times, go back to the
+# version before it. A version that has worked once is never rolled back.
+set -euo pipefail
+PATH=${NEXA_TEST_PATH:-}/usr/sbin:/usr/bin
+state=${NEXA_STATE_DIR:-/var/lib/nexa}
+mkdir -p "$state"
+
+status=$(bootc status --json)
+current=$(jq -r '.status.booted.image.imageDigest // empty' <<<"$status")
+previous=$(jq -r '.status.rollback.image.imageDigest // empty' <<<"$status")
+[ -n "$current" ] || exit 0
+[ "$(cat "$state/good" 2>/dev/null || true)" != "$current" ] || exit 0
+
+read -r seen count < <(cat "$state/tries" 2>/dev/null || echo "none 0") || true
+[ "$seen" = "$current" ] || count=0
+count=$((count + 1))
+printf '%s %s\n' "$current" "$count" > "$state/tries"
+sync -f "$state/tries"
+
+# Only ever go back to a version that is known to have worked.
+if [ "$count" -gt 3 ] && [ -n "$previous" ] && [ "$(cat "$state/good" 2>/dev/null || true)" = "$previous" ]; then
+    echo "This version didn't start three times. Going back to the previous one."
+    rm -f "$state/tries"
+    touch "$state/hold-updates"     # stops tonight's update from bringing it straight back
+    bootc rollback
+    systemctl --no-block reboot
+fi

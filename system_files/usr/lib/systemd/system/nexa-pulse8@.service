@@ -1,0 +1,8 @@
+[Unit]
+Description=USB HDMI-CEC adapter on %I
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/inputattach --pulse8-cec /dev/%I
+Restart=on-failure
+RestartSec=5

@@ -1,0 +1,135 @@
+/* Sized in rem, where 1rem is 1/67.5 of the screen height (16px at 1080p),
+   so the layout is identical on any TV. */
+:root{
+  font-size:calc(100vh / 67.5);
+  --dark:#0a0a0a;          /* both of these are taken from the current painting */
+  --accent:#d9d9d9;
+  --text:#fff;
+  --soft:rgba(255,255,255,.72);
+  --quiet:rgba(255,255,255,.54);
+  --edge:6rem;             /* TV-safe margin */
+}
+@property --accent{syntax:"<color>";inherits:true;initial-value:#d9d9d9}
+@property --dark{syntax:"<color>";inherits:true;initial-value:#0a0a0a}
+*{box-sizing:border-box;margin:0}
+html{transition:--accent 1.6s linear,--dark 1.6s linear}
+body{background:#000;color:var(--text);font:400 1.5rem/1.4 "Hanken","Noto Sans",sans-serif;overflow:hidden;height:100vh;cursor:none;user-select:none}
+body.mouse{cursor:auto}
+[hidden]{display:none!important}
+
+/* Artwork */
+#art,#art img,#shade,#saver{position:absolute;inset:0;width:100%;height:100%}
+#art img{object-fit:cover;opacity:0;transition:opacity 1.6s linear}
+#art img.on{opacity:1}
+#shade{background:
+  linear-gradient(to top,var(--dark) 6%,color-mix(in srgb,var(--dark) 78%,transparent) 24%,transparent 52%),
+  linear-gradient(to bottom,color-mix(in srgb,var(--dark) 62%,transparent),transparent 22%);
+  transition:opacity .5s}
+.panel-open #shade{opacity:.55}
+
+/* Home */
+#home{position:absolute;inset:0;transition:opacity .25s}
+.panel-open #home{opacity:0}
+.first #shade{opacity:0}
+.first #art{filter:brightness(.38)}
+.top{position:absolute;left:var(--edge);right:var(--edge);top:3.4rem;display:flex;gap:2.6rem;align-items:baseline;font-size:1.75rem}
+.top .clock{margin-left:auto;font-weight:560;font-size:2.5rem;font-variant-numeric:tabular-nums}
+.top button{color:var(--soft)}
+button{all:unset;cursor:inherit}
+.label{position:absolute;right:var(--edge);bottom:4.3rem;text-align:right;max-width:44rem;font-size:1.4rem;color:var(--soft);line-height:1.3}
+.label i,.plaque i{font-family:"Newsreader","Noto Serif",serif;font-size:1.22em}
+.rail{position:absolute;left:0;right:0;bottom:14.4rem;padding:0 var(--edge);white-space:nowrap;display:flex;gap:2.2rem;transition:transform .28s cubic-bezier(.2,.8,.2,1)}
+.app{flex:none;width:8.6rem;height:8.6rem;border-radius:1.9rem;display:grid;place-items:center;position:relative;background:color-mix(in srgb,var(--dark) 72%,rgba(255,255,255,.16));transition:transform .2s cubic-bezier(.2,.8,.2,1)}
+.app img{width:66%;height:66%;object-fit:contain;border-radius:inherit}
+.app.fills{background:none}.app.fills img{width:100%;height:100%}
+.app span{font-size:4.2rem;font-weight:560}
+.app::after{content:"";position:absolute;inset:-.75rem;border:.32rem solid var(--accent);border-radius:2.6rem;opacity:0}
+.app.on{transform:scale(1.16);z-index:1}
+.app.on::after{opacity:1}
+.app.on~.app{transform:translateX(.9rem)}
+.app.open::before{content:"";position:absolute;left:50%;bottom:-1.7rem;width:.7rem;height:.7rem;margin-left:-.35rem;border-radius:50%;background:var(--accent)}
+.app.away img,.app.away span{opacity:.5}
+.chosen{position:absolute;left:var(--edge);bottom:7rem;font-size:3.6rem;font-weight:620;letter-spacing:-.018em;line-height:1.15}
+.name{padding-bottom:1.1rem;font-size:3.3rem;line-height:1.15;font-weight:650;box-shadow:inset 0 -.42rem var(--accent)}
+.top .on{color:#fff;font-weight:650;box-shadow:0 .45rem 0 -.08rem var(--accent)}
+.hint{position:absolute;left:var(--edge);bottom:4.3rem;font-size:1.55rem;color:var(--soft);display:flex;gap:2.4rem;align-items:center}
+.hint .keys{color:var(--quiet)}
+.meter{display:inline-block;width:16rem;height:.42rem;background:rgba(255,255,255,.2)}
+.meter b{display:block;height:100%;background:var(--accent);transition:width .3s}
+.stop{position:absolute;left:var(--edge);bottom:21rem;max-width:60rem;font-size:3.3rem;line-height:1.15;font-weight:600;letter-spacing:-.012em}
+
+/* Settings: a solid sheet from the right, the painting stays visible beside it */
+.sheet{position:absolute;top:0;bottom:0;right:0;width:58rem;background:var(--dark);padding:5rem 0 0 4rem;display:flex;flex-direction:column;animation:slide .24s cubic-bezier(.2,.8,.2,1)}
+.sheet.still{animation:none}
+@keyframes slide{from{transform:translateX(5rem);opacity:0}}
+.sheet h1,.center h1{font-size:3rem;font-weight:620;letter-spacing:-.015em;line-height:1.15}
+.sheet .lead{color:var(--soft);margin-top:.7rem;padding-right:5rem;max-width:48rem}
+.rows{margin:2.4rem 0 0 -1.6rem;flex:1;overflow:hidden;padding-bottom:4rem}
+.row{display:grid;grid-template-columns:1fr auto;gap:0 2rem;align-items:baseline;padding:1.05rem 5rem 1.05rem 1.6rem;font-size:1.85rem;color:var(--soft)}
+.row .v{color:var(--quiet);font-size:1.6rem;max-width:22rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.row .n{grid-column:1/-1;font-size:1.35rem;color:var(--quiet);max-width:44rem;display:none}
+.row.on .n,.row .n.always{display:block}
+.row.on{background:var(--accent);color:#000;font-weight:600}
+.row.on .v,.row.on .n{color:rgba(0,0,0,.72);font-weight:450}
+.row.gap{margin-top:1.8rem}
+.row.off{opacity:.45}
+
+/* Full-screen steps: who's watching, PIN, keyboard, phone code */
+.center{position:absolute;inset:0;background:color-mix(in srgb,var(--dark) 94%,transparent);display:flex;flex-direction:column;justify-content:center;padding:0 var(--edge)}
+.center .lead{color:var(--soft);font-size:1.7rem;margin-top:.9rem;max-width:56rem}
+.center .bad{color:#ffb4a6}
+.people{display:flex;gap:4.5rem;margin-top:4rem}
+.person{font-size:4.4rem;font-weight:330;color:var(--soft);letter-spacing:-.02em;padding-bottom:1rem;border-bottom:.5rem solid transparent}
+.person small{display:block;font-size:1.45rem;letter-spacing:0;font-weight:400;color:var(--quiet)}
+.person.on{font-weight:680;color:#fff;border-color:var(--c)}
+.dots{display:flex;gap:1.6rem;margin:2.6rem 0}
+.dots b{width:1.7rem;height:1.7rem;border:.2rem solid var(--soft);border-radius:50%}
+.dots b.f{background:#fff;border-color:#fff}
+.keys-grid{display:grid;gap:.7rem;width:max-content}
+.k{min-width:4.6rem;height:4.4rem;padding:0 1.2rem;display:grid;place-items:center;font-size:1.9rem;background:rgba(255,255,255,.09)}
+.k.on{background:var(--accent);color:#000;font-weight:650}
+.field{font-size:2.8rem;font-weight:500;border-bottom:.2rem solid var(--soft);padding:.4rem 0 .6rem;margin:2rem 0 2.6rem;width:58rem;min-height:4.9rem;overflow:hidden;white-space:pre;display:flex;justify-content:flex-end}
+.field span{flex:0 0 auto;margin-right:auto}
+.field span::after{content:"";display:inline-block;width:.2rem;height:2.6rem;background:var(--accent);vertical-align:-.45rem;margin-left:.3rem}
+.phone{display:flex;gap:5rem;align-items:center;margin-top:3rem}
+.phone img{width:23rem;height:23rem;background:#fff}
+.code{font-size:6rem;font-weight:650;letter-spacing:.06em;font-variant-numeric:tabular-nums;line-height:1.1}
+
+/* App store */
+.store-page{position:absolute;inset:0;background:color-mix(in srgb,var(--dark) 95%,transparent);display:flex;flex-direction:column;padding:4.2rem 0 0}
+.store-page.still{animation:none}
+.store-page h1{font-size:3rem;font-weight:620;letter-spacing:-.015em;line-height:1.15;padding:0 var(--edge)}
+.shelves{position:relative;flex:1;overflow:hidden;margin:1.4rem 0 12.6rem;-webkit-mask:linear-gradient(transparent,#000 2.4rem,#000 calc(100% - 5rem),transparent);padding:1.6rem 0 8rem}
+.shelf h2{font-size:1.65rem;font-weight:520;color:var(--quiet);padding:0 var(--edge)}
+.shelf.here h2{color:#fff}
+.line{position:relative;display:flex;gap:2.2rem;padding:1.7rem var(--edge) 2.6rem;overflow:hidden}
+.line .app{width:8.6rem;height:8.6rem}
+.app.have::before{content:"";position:absolute;right:-.5rem;top:-.5rem;width:2.5rem;height:2.5rem;border-radius:50%;z-index:2;background:var(--accent) url('data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="black" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><path d="M6.5 12.5l3.8 3.8 7.4-8"/></svg>') center/100%}
+.word{font-size:1.9rem;color:var(--soft);padding:.9rem 1.8rem;background:rgba(255,255,255,.09)}
+.word.on{background:var(--accent);color:#000;font-weight:620}
+.about .hint b{font-weight:620;color:#fff}
+.app.store img{width:54%;height:54%}
+
+/* Screensaver */
+#saver{overflow:hidden;background:#000}
+#saver img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;opacity:0;transition:opacity 3s linear;animation:drift var(--t,90s) linear both}
+#saver img.on{opacity:1}
+@keyframes drift{from{transform:scale(1)}to{transform:scale(1.07) translate(var(--dx,1%),var(--dy,-1%))}}
+#saver .veil{position:absolute;inset:auto 0 0;height:38%;background:linear-gradient(to top,rgba(0,0,0,.72),transparent)}
+.plaque{position:absolute;bottom:5rem;left:var(--edge);font-size:1.7rem;line-height:1.35;color:rgba(255,255,255,.86);max-width:60rem}
+.plaque i{display:block;font-size:2.7rem;line-height:1.2;color:#fff}
+#saver .clock{position:absolute;bottom:4.6rem;right:var(--edge);font-size:5rem;font-weight:300;letter-spacing:-.02em;font-variant-numeric:tabular-nums;line-height:1}
+#saver.flip .plaque{left:auto;right:var(--edge);text-align:right}
+#saver.flip .clock{right:auto;left:var(--edge)}
+
+/* Same picture as the boot screen, so start-up looks like one step */
+#splash{position:absolute;inset:0;background:#000;display:grid;place-items:center;transition:opacity .9s linear}
+#splash img{height:20vh}
+#splash.done{opacity:0;pointer-events:none}
+.mark{height:2.1rem;align-self:center;margin-right:-.4rem}
+.big-mark{position:absolute;left:0;right:58rem;top:0;bottom:0;display:grid;place-items:center}
+.big-mark img{height:17rem}
+
+#toast{position:absolute;left:50%;translate:-50% 0;top:3rem;max-width:64rem;background:#fff;color:#000;font-size:1.65rem;font-weight:520;padding:1rem 1.6rem;opacity:0;transform:translateY(-1rem);transition:opacity .2s,transform .2s;pointer-events:none}
+#toast.on{opacity:1;transform:none}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}

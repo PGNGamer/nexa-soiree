@@ -1,0 +1,11 @@
+// The TV screen may manage networks, power and the time zone. Nothing else.
+polkit.addRule(function(action, subject) {
+    if (subject.user !== "nexa") return polkit.Result.NOT_HANDLED;
+    var allowed = [
+        "org.freedesktop.NetworkManager.", "org.freedesktop.login1.suspend", "org.freedesktop.login1.reboot",
+        "org.freedesktop.login1.power-off", "org.freedesktop.timedate1.set-timezone"
+    ];
+    for (var i = 0; i < allowed.length; i++)
+        if (action.id.indexOf(allowed[i]) === 0) return polkit.Result.YES;
+    return polkit.Result.NOT_HANDLED;
+});

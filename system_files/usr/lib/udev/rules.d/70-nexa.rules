@@ -1,0 +1,5 @@
+# Virtual keyboard and mouse
+KERNEL=="uinput", SUBSYSTEM=="misc", GROUP="input", MODE="0660", OPTIONS+="static_node=uinput"
+# TV remotes over HDMI-CEC, from a video adapter or a Pulse-Eight USB adapter
+SUBSYSTEM=="cec", KERNEL=="cec[0-9]*", TAG+="systemd", ENV{SYSTEMD_WANTS}+="nexa-cec@%k.service"
+SUBSYSTEM=="tty", KERNEL=="ttyACM[0-9]*", ATTRS{idVendor}=="2548", ATTRS{idProduct}=="1001|1002", TAG+="systemd", ENV{SYSTEMD_WANTS}+="nexa-pulse8@%k.service"
