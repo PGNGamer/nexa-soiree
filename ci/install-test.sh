@@ -23,6 +23,7 @@ autopart --type=plain
 rootpw --lock
 poweroff
 KS
+cat "$(dirname "$0")/../installer/finish.ks" >> "$work/ks.cfg"      # the same last step the real installer does
 xorriso -as mkisofs -quiet -V OEMDRV -o "$work/ks.iso" "$work/ks.cfg"
 common=(-machine "q35,accel=kvm" -cpu host -smp 4 -m 8G -display none
     -drive "if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd"
@@ -72,6 +73,17 @@ qemu-system-x86_64 "${common[@]}" -serial "file:$out/installed-serial.txt" &
 qemu=$!
 for t in 4 4 6 10 20 40 40; do sleep $t; n=$((${n:-0} + t)); picture "installed-start-${n}s"; done
 kill -9 $qemu; wait $qemu 2>/dev/null || true
+if [ "$(convert "$out/installed-start-124s.png" -format '%[fx:mean*1000>5]' info:)" = 1 ]; then
+    echo "INSTALL: the installed disk shows a picture"
+else
+    echo "INSTALL: BLACK SCREEN. Starting once more with everything written to the log."
+    sudo modprobe nbd max_part=16; sudo qemu-nbd -c /dev/nbd0 "$work/disk.qcow2"; sleep 3
+    mkdir -p "$work/b"; sudo mount /dev/nbd0p2 "$work/b"
+    sudo sed -i 's/quiet splash rhgb/systemd.journald.forward_to_console=1 console=ttyS0,115200/' "$work"/b/loader/entries/*.conf
+    sudo umount "$work/b"; sudo qemu-nbd -d /dev/nbd0; sleep 1; rm -f "$work/qmp"
+    qemu-system-x86_64 "${common[@]}" -serial "file:$out/installed-serial.txt" & qemu=$!
+    sleep 75; kill -9 $qemu; wait $qemu 2>/dev/null || true
+fi
 echo "::group::installed disk after its first start"; look || true; echo "::endgroup::"
 echo "::group::installed system log"; head -4000 "$out/installed-journal.txt" || true; echo "::endgroup::"
-echo "::group::installed serial"; tr -cd '\11\12\15\40-\176' < "$out/installed-serial.txt" | tail -60 || true; echo "::endgroup::"
+echo "::group::installed serial"; tr -cd '\11\12\15\40-\176' < "$out/installed-serial.txt" | tail -2500 || true; echo "::endgroup::"

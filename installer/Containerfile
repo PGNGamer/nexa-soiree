@@ -29,6 +29,8 @@ EOT
 RUN test -n "${IMAGE}" && \
     echo "bootc --source-imgref containers-storage:${IMAGE} --target-imgref ${IMAGE}" \
         > /usr/share/anaconda/interactive-defaults.ks
+COPY finish.ks /tmp/finish.ks
+RUN cat /tmp/finish.ks >> /usr/share/anaconda/interactive-defaults.ks && rm /tmp/finish.ks
 # What Fedora's own tools do to make the installer start
 RUN echo "install:x:0:0:root:/root:/usr/libexec/anaconda/run-anaconda" >> /etc/passwd && \
     echo "install::14438:0:99999:7:::" >> /etc/shadow && \
