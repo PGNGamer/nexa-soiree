@@ -53,9 +53,25 @@ done
 rm -f "$out/now.png"
 if kill -0 $qemu 2>/dev/null; then echo "INSTALL: stopped or did not finish after $((i * 30)) seconds"; picture install-stuck; kill $qemu; exit 1; fi
 echo "INSTALL: finished after about $((i * 30)) seconds"
+look() {   # look inside the installed disk without starting it
+    sudo modprobe nbd max_part=16
+    sudo qemu-nbd -c /dev/nbd0 "$work/disk.qcow2"; sleep 3; sudo partprobe /dev/nbd0 || true; sleep 1
+    mkdir -p "$work/esp" "$work/boot" "$work/root"
+    sudo mount -o ro /dev/nbd0p1 "$work/esp"; sudo mount -o ro,noload /dev/nbd0p2 "$work/boot"; sudo mount -o ro,noload /dev/nbd0p3 "$work/root"
+    echo "== partitions"; lsblk -f /dev/nbd0
+    echo "== startup files"; sudo find "$work/esp" -type f | sed "s|$work||"; sudo find "$work/boot" -maxdepth 3 | sed "s|$work||" | head -40
+    echo "== startup menu"; sudo cat "$work"/boot/loader*/entries/*.conf || true; sudo cat "$work/boot/grub2/grub.cfg" 2>/dev/null | head -20 || true
+    echo "== mounts"; sudo cat "$work"/root/ostree/deploy/*/deploy/*/etc/fstab || true
+    journal=$(sudo find "$work/root/ostree/deploy" -maxdepth 5 -type d -path '*var/log/journal' | head -1)
+    if [ -n "$journal" ]; then sudo journalctl -D "$journal" --no-pager -o short-monotonic > "$out/installed-journal.txt" || true; fi
+    sudo umount "$work/esp" "$work/boot" "$work/root"; sudo qemu-nbd -d /dev/nbd0; sleep 1
+}
+echo "::group::installed disk before its first start"; look || true; echo "::endgroup::"
 rm -f "$work/qmp"
-qemu-system-x86_64 "${common[@]}" &
+qemu-system-x86_64 "${common[@]}" -serial "file:$out/installed-serial.txt" &
 qemu=$!
-sleep 14; picture installed-start-14s
-sleep 60; picture installed-start-74s; sleep 30; picture installed-start-104s
-kill $qemu; wait $qemu 2>/dev/null || true
+for t in 4 4 6 10 20 40 40; do sleep $t; n=$((${n:-0} + t)); picture "installed-start-${n}s"; done
+kill -9 $qemu; wait $qemu 2>/dev/null || true
+echo "::group::installed disk after its first start"; look || true; echo "::endgroup::"
+echo "::group::installed system log"; head -4000 "$out/installed-journal.txt" || true; echo "::endgroup::"
+echo "::group::installed serial"; tr -cd '\11\12\15\40-\176' < "$out/installed-serial.txt" | tail -60 || true; echo "::endgroup::"

@@ -1,0 +1,41 @@
+name: Try an installer again
+
+# Tests a USB installer that an earlier run already made. Much faster than
+# building everything again.
+on:
+  workflow_dispatch:
+    inputs:
+      run:
+        description: Number of the run that made the installer
+        required: true
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  try:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Free up disk space
+        uses: ublue-os/remove-unwanted-software@695eb75bc387dbcd9685a8e72d23439d8686cba6
+      - name: Get the installer
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN: ${{ inputs.run }}
+        run: gh run download "$RUN" -R "$GITHUB_REPOSITORY" -n nexa-soiree-installer-standard -D done
+      - name: Install and start it
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq qemu-system-x86 qemu-utils ovmf imagemagick xorriso
+          sudo chmod 666 /dev/kvm
+          bash ci/install-test.sh done/*.iso "ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/nexa-soiree:latest" shots
+      - name: Show the pictures
+        if: always()
+        run: |
+          for f in shots/*.png; do
+            convert "$f" -resize 960x -quality 60 "${f%.png}.jpg"
+            echo "PICTURE $(basename "${f%.png}") $(base64 -w0 "${f%.png}.jpg")"
+          done

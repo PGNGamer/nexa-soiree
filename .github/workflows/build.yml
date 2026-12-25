@@ -3,7 +3,7 @@ name: Build Nexa Soirée
 on:
   push:
     branches: [main]
-    paths-ignore: ["**.md"]
+    paths-ignore: ["**.md", "ci/**", ".github/workflows/try-installer.yml"]
   schedule:
     - cron: "20 9 * * *"      # every night, to pick up Fedora security fixes
   workflow_dispatch:
