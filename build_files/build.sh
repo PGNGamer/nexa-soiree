@@ -79,9 +79,13 @@ systemctl mask bootc-fetch-apply-updates.timer systemd-networkd-wait-online.serv
 # --- Boot screen ------------------------------------------------------------
 kernel=$(rpm -q --qf '%{VERSION}-%{RELEASE}.%{ARCH}\n' kernel-core | sort -V | tail -1)
 echo 'add_dracutmodules+=" plymouth "' > /usr/lib/dracut/dracut.conf.d/50-nexa.conf
+mkdir -p "$(realpath -m /root)"      # dracut expects the folder /root points to
 DRACUT_NO_XATTR=1 dracut --force --no-hostonly --reproducible --zstd \
     --kver "$kernel" --add ostree "/usr/lib/modules/$kernel/initramfs.img"
-lsinitrd "/usr/lib/modules/$kernel/initramfs.img" | grep -q themes/nexa/logo.png
+contents=$(lsinitrd "/usr/lib/modules/$kernel/initramfs.img")
+for needed in themes/nexa/logo.png themes/nexa/nexa.script plymouth/script.so; do
+    grep -qF "$needed" <<< "$contents" || { echo "The boot screen is missing $needed"; exit 1; }
+done
 
 # --- Checks: better to fail here than on the TV ------------------------------
 PYTHONPATH=/usr/lib/nexa PYTHONDONTWRITEBYTECODE=1 python3 -c 'import nexa_tv.core, nexa_tv.server, evdev, qrcode'
