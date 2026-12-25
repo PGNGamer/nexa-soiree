@@ -30,7 +30,7 @@ You need a free GitHub account. GitHub does the building.
 want to keep before you start.
 
 1. In the PC's BIOS, turn Secure Boot off if you use the NVIDIA version.
-2. Start from the USB drive and choose **Install Nexa Soiree**.
+2. Start from the USB drive and choose **Install Soiree**.
 3. Pick the drive and your time zone. Make an administrator account too. The TV never
    asks for it, but it lets you fix things from a keyboard (Ctrl+Alt+F3).
 4. Restart, remove the USB drive, and follow the welcome screen.

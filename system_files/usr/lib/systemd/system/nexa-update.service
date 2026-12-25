@@ -1,5 +1,5 @@
 [Unit]
-Description=Download the next Nexa TV version
+Description=Download the next Soirée version
 Wants=network-online.target
 After=network-online.target
 

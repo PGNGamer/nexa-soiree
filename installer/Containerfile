@@ -12,17 +12,17 @@ RUN dnf install -qy anaconda anaconda-install-img-deps anaconda-dracut \
     mkdir -p /boot/efi && cp -ra /usr/lib/efi/*/*/EFI /boot/efi
 # Our name and logo in the installer
 COPY sidebar-logo.png sidebar-bg.png /usr/share/anaconda/pixmaps/
-RUN printf '[Main]\nProduct=Nexa Soiree\nVersion=1\nBugURL=\nIsFinal=True\nUUID=%s.x86_64\n' "$(date +%Y%m%d%H%M)" > /.buildstamp
+RUN printf '[Main]\nProduct=Soiree\nVersion=1\nBugURL=\nIsFinal=True\nUUID=%s.x86_64\n' "$(date +%Y%m%d%H%M)" > /.buildstamp
 RUN mkdir -p /usr/lib/image-builder/bootc
 COPY <<'EOT' /usr/lib/image-builder/bootc/iso.yaml
-label: "NexaSoiree"
+label: "Soiree"
 grub2:
   timeout: 5
   entries:
-    - name: "Install Nexa Soiree"
+    - name: "Install Soiree"
       linux: ${kernelpath} ${root} inst.graphical quiet
       initrd: ${initrdpath}
-    - name: "Install Nexa Soiree (basic graphics)"
+    - name: "Install Soiree (basic graphics)"
       linux: ${kernelpath} ${root} inst.graphical nomodeset
       initrd: ${initrdpath}
 EOT

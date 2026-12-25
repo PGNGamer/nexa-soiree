@@ -25,7 +25,7 @@ class UInputSink:
         self.ui = UInput({
             e.EV_KEY: [getattr(e, k) for k, _ in KEYS.values()] + [e.BTN_LEFT, e.BTN_RIGHT],
             e.EV_REL: [e.REL_X, e.REL_Y, e.REL_WHEEL, e.REL_HWHEEL],
-        }, name="Nexa TV virtual input")
+        }, name="Soiree virtual input")
 
     async def key(self, name: str) -> None:
         code = getattr(self.e, KEYS[name][0])

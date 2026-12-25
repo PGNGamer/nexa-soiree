@@ -1,5 +1,5 @@
 [Unit]
-Description=Nexa TV
+Description=Soirée
 StartLimitIntervalSec=0
 
 [Service]

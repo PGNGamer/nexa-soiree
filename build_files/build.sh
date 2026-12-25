@@ -59,7 +59,7 @@ name=$(jq -r .name /usr/lib/nexa/nexa_tv/product.json)
 # Our own name on the boot menu and in system details. ID stays "fedora" so
 # that Fedora's update tools keep working.
 sed -i -e "s|^PRETTY_NAME=.*|PRETTY_NAME=\"$name\"|" \
-       -e 's|^DEFAULT_HOSTNAME=.*|DEFAULT_HOSTNAME="nexa-soiree"|' \
+       -e 's|^DEFAULT_HOSTNAME=.*|DEFAULT_HOSTNAME="soiree"|' \
        -e '/^VARIANT=/d;/^VARIANT_ID=/d;/^LOGO=/d;/^HOME_URL=/d;/^SUPPORT_URL=/d;/^BUG_REPORT_URL=/d' /usr/lib/os-release
 echo 'VARIANT_ID=nexa-soiree' >> /usr/lib/os-release
 

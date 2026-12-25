@@ -230,3 +230,16 @@ def test_store_search_reads_only_safe_results():
         {"app_id": "org.ok.App", "name": "Ok", "summary": None, "type": "desktop-application", "main_categories": ["game"]},
         {"app_id": "bad id; rm -rf", "name": "Bad"}, {"app_id": "org.x.Cli", "name": "x", "type": "console-application"}]})
     assert [h["flatpak"] for h in hits] == ["org.ok.App"] and hits[0]["game"]
+
+
+def test_company_name_is_not_on_any_screen():
+    """Only the logo shows. "Nexa TV" in the code is swapped for the product name."""
+    import re
+    here = Path(art.__file__).parent
+    assert "Nexa" not in json.loads((here / "product.json").read_text())["name"]
+    for f in (here / "art").glob("*.json"):
+        assert "Nexa" not in f.read_text()
+    for f in [*(here / "web").rglob("*.html"), here / "web/remote/remote.js"]:
+        assert "Nexa" not in f.read_text(), f
+    code = re.sub(r"/\*.*?\*/", "", (here / "web/tv/app.js").read_text(), flags=re.S)
+    assert "Nexa" not in code.replace("Nexa TV", "")

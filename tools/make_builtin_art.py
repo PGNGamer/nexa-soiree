@@ -96,5 +96,5 @@ if __name__ == "__main__":
         img = paint(**scene)
         img.save(OUT / f"{stem}.jpg", quality=84, progressive=True)
         (OUT / f"{stem}.json").write_text(json.dumps(
-            {"title": title, "artist": "Nexa", "date": "", "place": "Built in", **tones(img)}, indent=1))
+            {"title": title, "artist": "", "date": "", "place": "Built in", **tones(img)}, indent=1))
         print(stem, (OUT / f"{stem}.jpg").stat().st_size // 1024, "KB", tones(img))

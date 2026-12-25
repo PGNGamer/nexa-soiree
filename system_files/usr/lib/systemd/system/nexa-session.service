@@ -1,5 +1,5 @@
 [Unit]
-Description=Nexa TV screen
+Description=Soirée screen
 After=systemd-user-sessions.service plymouth-quit-wait.service dbus.socket systemd-logind.service
 Wants=dbus.socket systemd-logind.service
 # Fedora 45 puts a text console (kmscon) on the first screen. It must not run here.

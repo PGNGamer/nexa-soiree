@@ -1,5 +1,5 @@
 [Unit]
-Description=Nexa TV start-up check
+Description=Soirée start-up check
 After=local-fs.target ostree-remount.service
 Before=nexa-session.service
 

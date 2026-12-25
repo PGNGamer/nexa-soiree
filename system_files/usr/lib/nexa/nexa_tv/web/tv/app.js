@@ -72,7 +72,7 @@ function draw() {
   if (shown && shown.constructor === v.constructor) node.classList.add('still');
   shown = v;
   document.body.classList.toggle('first', !st.setup_done);
-  box.replaceChildren(...(st.setup_done || !(v instanceof List) ? [] : [el('div', {class: 'big-mark'}, el('img', {src: '/brand/nexa-logo.svg', alt: 'Nexa'}))]), node);
+  box.replaceChildren(...(st.setup_done || !(v instanceof List) ? [] : [el('div', {class: 'big-mark'}, el('img', {src: '/brand/nexa-logo.svg', alt: 'Logo'}))]), node);
   v.drawn?.(node);
 }
 
@@ -97,7 +97,7 @@ const home = {
     const apps = this.tiles, box = $('#home');
     this.i = Math.min(this.i, Math.max(0, apps.length - 1));
     const a = apps[this.i], art = shownArt;
-    const nodes = [el('div', {class: 'top'}, el('img', {class: 'mark', src: '/brand/nexa-logo.svg', alt: 'Nexa'}),
+    const nodes = [el('div', {class: 'top'}, el('img', {class: 'mark', src: '/brand/nexa-logo.svg', alt: 'Logo'}),
       this.tops.map((t, n) => el('button', {class: this.row === 0 && n === this.topI ? 'on' : '', onclick: t.go}, t.t)),
       el('span', {class: 'clock'}, st.clock))];
     if (st.blocked) {
@@ -107,7 +107,7 @@ const home = {
       box.replaceChildren(...nodes);
       return;
     }
-    if (art) nodes.push(el('div', {class: 'label'}, el('i', {}, art.title), el('br'), [art.artist, art.date].filter(Boolean).join(', ')));
+    if (art) nodes.push(el('div', {class: 'label'}, el('i', {}, art.title), byline(art) && el('br'), byline(art)));
     const rail = el('div', {class: 'rail'}, apps.map((x, n) => el('button', {
       class: 'app' + (this.row && n === this.i ? ' on' : '') + (x.id === st.running ? ' open' : '') + (x.icon?.fills ? ' fills' : '') + (x.progress !== null ? ' away' : '') + (x === STORE ? ' store' : ''), 'aria-label': x.name,
       onclick: () => { this.i = n; this.row = 1; openApp(x); }}, logo(x))));
@@ -597,6 +597,7 @@ function setup() {
 }
 
 /* Artwork */
+const byline = a => [a.artist, a.date].filter(Boolean).join(', ');
 let shownArt = null, artList = '', saverTimer, order = [];
 const shuffle = a => { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
 function nextArt() {
@@ -630,7 +631,7 @@ function saverFrame() {
   const t = st.settings.art_seconds;
   swap(box, a.src, img => { img.style.setProperty('--t', t + 4 + 's'); img.style.setProperty('--dx', Math.random() < .5 ? '1.4%' : '-1.4%'); img.style.setProperty('--dy', Math.random() < .5 ? '1%' : '-1%'); });
   box.querySelectorAll('.plaque,.clock,.veil').forEach(n => n.remove());
-  box.append(el('div', {class: 'veil'}), el('div', {class: 'plaque'}, el('i', {}, a.title), [a.artist, a.date].filter(Boolean).join(', ')), el('div', {class: 'clock'}, st.clock));
+  box.append(el('div', {class: 'veil'}), el('div', {class: 'plaque'}, el('i', {}, a.title), byline(a)), el('div', {class: 'clock'}, st.clock));
   box.classList.toggle('flip');              // swap sides so nothing burns in
 }
 function showSaver(on) {

@@ -1,5 +1,5 @@
 [Unit]
-Description=Nightly Nexa TV update check
+Description=Nightly Soirée update check
 
 [Timer]
 OnCalendar=*-*-* 04:00
