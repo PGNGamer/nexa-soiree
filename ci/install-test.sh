@@ -62,6 +62,7 @@ look() {   # look inside the installed disk without starting it
     echo "== partitions"; lsblk -f /dev/nbd0
     echo "== startup files"; sudo find "$work/esp" -type f | sed "s|$work||"; sudo find "$work/boot" -maxdepth 3 | sed "s|$work||" | head -40
     echo "== startup menu"; sudo cat "$work"/boot/loader*/entries/*.conf || true; sudo cat "$work/boot/grub2/grub.cfg" 2>/dev/null | head -20 || true
+    echo "== start mode"; sudo sh -c "ls -l $work/root/ostree/deploy/*/deploy/*/etc/systemd/system/default.target" | sed "s/.*default.target -> //" || true
     echo "== mounts"; sudo cat "$work"/root/ostree/deploy/*/deploy/*/etc/fstab || true
     journal=$(sudo find "$work/root/ostree/deploy" -maxdepth 5 -type d -path '*var/log/journal' | head -1)
     if [ -n "$journal" ]; then sudo journalctl -D "$journal" --no-pager -o short-monotonic > "$out/installed-journal.txt" || true; fi
