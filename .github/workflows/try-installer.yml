@@ -7,14 +7,7 @@ permissions: {contents: read}
 jobs:
   try:
     runs-on: ubuntu-26.04
-    timeout-minutes: 15
+    timeout-minutes: 5
     steps:
       - run: |
-          sudo podman run --rm quay.io/fedora/fedora-bootc:45 bash -c '
-            echo "HAVE:"; rpm -qa "kernel*" | sort; k=$(ls /usr/lib/modules)
-            find /usr/lib/modules -name "xpad*" -o -name "joydev*" -o -name "hid-nintendo*" -o -name "hid-playstation*" -o -name "hid-sony*" -o -name "uinput*" -o -name "ff-memless*" -o -name "hid-steam.*" -o -name "btusb*" -o -name "snd-hda-codec-hdmi*" -o -name "snd-hda-codec-atihdmi*" -o -name "cdc-acm*" | sort
-            grep -i "xpad" /usr/lib/modules/$k/config
-            echo "PROVIDES:"; dnf -q provides "*/xpad.ko*" | head -20
-            v=$(rpm -q --qf "%{VERSION}-%{RELEASE}" kernel-core)
-            echo "INSTALL:"; dnf -y install kernel-modules-extra-$v 2>&1 | tail -15
-            find /usr/lib/modules -name "xpad*"; ls /usr/lib/modules; modinfo -k $k xpad | grep -i "2dc8" | head; ls /etc/modprobe.d /usr/lib/modprobe.d | grep -i "blacklist\|joy" ; grep -rl "joydev\|xpad" /etc/modprobe.d /usr/lib/modprobe.d'
+          if skopeo inspect --no-creds docker://ghcr.io/pgngamer/nexa-soiree:latest > i.json; then echo "RESULT public $(jq -r '.Created+" "+.Digest' i.json)"; else echo "RESULT not public"; fi
