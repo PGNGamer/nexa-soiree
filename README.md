@@ -33,7 +33,7 @@ want to keep before you start.
 1. Open the PC's BIOS (usually Delete or F2 at startup). Set it to **UEFI**, with CSM or
    Legacy Boot off. On Gigabyte boards that is Boot, then CSM Support, then Disabled.
    For the NVIDIA version, turn Secure Boot off as well.
-2. In the boot menu (F12 on Gigabyte), pick the USB entry that starts with **UEFI**, then
+2. In the boot menu (F12 on Gigabyte, F9 on HP), pick the USB entry that starts with **UEFI**, then
    choose **Install Soiree**.
 3. Pick the drive and your time zone. Make an administrator account too. The TV never
    asks for it, but it lets you fix things from a keyboard (Ctrl+Alt+F3).

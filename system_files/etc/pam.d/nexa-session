@@ -2,4 +2,5 @@ auth      required  pam_permit.so
 account   required  pam_unix.so
 session   required  pam_limits.so
 session   required  pam_unix.so
-session   required  pam_systemd.so
+# Always start the background services, whatever number the TV's user has
+session   required  pam_systemd.so class=user

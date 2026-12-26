@@ -58,6 +58,12 @@ chmod 0440 /etc/sudoers.d/nexa
 chmod 0755 /usr/bin/nexa-* /usr/libexec/nexa/*
 name=$(jq -r .name /usr/lib/nexa/nexa_tv/product.json)
 
+# Create the TV's user now. The installer makes the owner's account before the
+# first start, and it would otherwise get the number (1000) that this one needs.
+systemd-sysusers /usr/lib/sysusers.d/nexa.conf
+[ "$(id -u nexa)" = 1000 ]
+for group in input video render audio; do id -nG nexa | grep -qw "$group"; done
+
 # Our own name on the boot menu and in system details. ID stays "fedora" so
 # that Fedora's update tools keep working.
 sed -i -e "s|^PRETTY_NAME=.*|PRETTY_NAME=\"$name\"|" \
