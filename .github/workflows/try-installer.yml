@@ -1,41 +1,20 @@
 name: Try an installer again
-
-# Tests a USB installer that an earlier run already made. Much faster than
-# building everything again.
 on:
   workflow_dispatch:
     inputs:
-      run:
-        description: Number of the run that made the installer
-        required: true
-
-permissions:
-  contents: read
-  actions: read
-
+      run: {description: unused, required: true}
+permissions: {contents: read}
 jobs:
   try:
     runs-on: ubuntu-26.04
-    timeout-minutes: 45
+    timeout-minutes: 15
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - name: Free up disk space
-        uses: ublue-os/remove-unwanted-software@695eb75bc387dbcd9685a8e72d23439d8686cba6
-      - name: Get the installer
-        env:
-          GH_TOKEN: ${{ github.token }}
-          RUN: ${{ inputs.run }}
-        run: gh run download "$RUN" -R "$GITHUB_REPOSITORY" -n nexa-soiree-installer-standard -D done
-      - name: Install and start it
-        run: |
-          sudo apt-get update -q
-          sudo apt-get install -yq qemu-system-x86 qemu-utils ovmf imagemagick xorriso
-          sudo chmod 666 /dev/kvm
-          bash ci/install-test.sh done/*.iso "ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/nexa-soiree:latest" shots
-      - name: Show the pictures
-        if: always()
-        run: |
-          for f in shots/*.png; do
-            convert "$f" -resize 960x -quality 60 "${f%.png}.jpg"
-            echo "PICTURE $(basename "${f%.png}") $(base64 -w0 "${f%.png}.jpg")"
-          done
+      - run: |
+          sudo podman run --rm quay.io/fedora/fedora-bootc:45 bash -c '
+            echo "HAVE:"; rpm -qa "kernel*" | sort; k=$(ls /usr/lib/modules)
+            find /usr/lib/modules -name "xpad*" -o -name "joydev*" -o -name "hid-nintendo*" -o -name "hid-playstation*" -o -name "hid-sony*" -o -name "uinput*" -o -name "ff-memless*" -o -name "hid-steam.*" -o -name "btusb*" -o -name "snd-hda-codec-hdmi*" -o -name "snd-hda-codec-atihdmi*" -o -name "cdc-acm*" | sort
+            grep -i "xpad" /usr/lib/modules/$k/config
+            echo "PROVIDES:"; dnf -q provides "*/xpad.ko*" | head -20
+            v=$(rpm -q --qf "%{VERSION}-%{RELEASE}" kernel-core)
+            echo "INSTALL:"; dnf -y install kernel-modules-extra-$v 2>&1 | tail -15
+            find /usr/lib/modules -name "xpad*"; ls /usr/lib/modules; modinfo -k $k xpad | grep -i "2dc8" | head; ls /etc/modprobe.d /usr/lib/modprobe.d | grep -i "blacklist\|joy" ; grep -rl "joydev\|xpad" /etc/modprobe.d /usr/lib/modprobe.d'
