@@ -6,8 +6,9 @@ It is built on Fedora 45 and updates itself.
 
 **Status: first version.** The home screen, app store, phone remote, parental
 controls and refresh rate matching have been tested in the real window manager.
-The USB installer has installed and started it in a virtual PC with UEFI. It has not
-been run on a real PC yet, so try it on an empty drive.
+It has been installed and updated on one real PC, an HP desktop with an AMD Ryzen 7,
+and an 8BitDo Ultimate 2 controller works. 4K at 120 Hz, HDR and Steam games have not
+been checked on real hardware yet. Install it on a drive you don't mind erasing.
 
 ## Make the USB installer
 
