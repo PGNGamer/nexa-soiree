@@ -21,6 +21,7 @@ zerombr
 clearpart --all --initlabel --disklabel gpt
 autopart --type=plain
 rootpw --lock
+user --name=david --gecos="A Person" --groups=wheel --password=test --plaintext
 poweroff
 KS
 cat "$(dirname "$0")/../installer/finish.ks" >> "$work/ks.cfg"      # the same last step the real installer does
@@ -63,6 +64,7 @@ look() {   # look inside the installed disk without starting it
     echo "== startup files"; sudo find "$work/esp" -type f | sed "s|$work||"; sudo find "$work/boot" -maxdepth 3 | sed "s|$work||" | head -40
     echo "== startup menu"; sudo cat "$work"/boot/loader*/entries/*.conf || true; sudo cat "$work/boot/grub2/grub.cfg" 2>/dev/null | head -20 || true
     echo "== start mode"; sudo sh -c "ls -l $work/root/ostree/deploy/*/deploy/*/etc/systemd/system/default.target" | sed "s/.*default.target -> //" || true
+    echo "== users"; sudo sh -c "tail -n 4 $work/root/ostree/deploy/*/deploy/*/etc/passwd; grep nexa $work/root/ostree/deploy/*/deploy/*/etc/group" | sed "s|$work||" || true
     echo "== mounts"; sudo cat "$work"/root/ostree/deploy/*/deploy/*/etc/fstab || true
     journal=$(sudo find "$work/root/ostree/deploy" -maxdepth 5 -type d -path '*var/log/journal' | head -1)
     if [ -n "$journal" ]; then sudo journalctl -D "$journal" --no-pager -o short-monotonic > "$out/installed-journal.txt" || true; fi
@@ -84,6 +86,13 @@ else
     sudo umount "$work/b"; sudo qemu-nbd -d /dev/nbd0; sleep 1; rm -f "$work/qmp"
     qemu-system-x86_64 "${common[@]}" -serial "file:$out/installed-serial.txt" & qemu=$!
     sleep 75; kill -9 $qemu; wait $qemu 2>/dev/null || true
+    echo "INSTALL: starting again with Soiree's user services always on (what: loginctl enable-linger nexa)"
+    sudo qemu-nbd -c /dev/nbd0 "$work/disk.qcow2"; sleep 3; mkdir -p "$work/r"; sudo mount /dev/nbd0p3 "$work/r"
+    v=$(sudo find "$work/r/ostree/deploy" -maxdepth 2 -name var | head -1)
+    sudo mkdir -p "$v/lib/systemd/linger"; sudo touch "$v/lib/systemd/linger/nexa"
+    sudo umount "$work/r"; sudo qemu-nbd -d /dev/nbd0; sleep 1; rm -f "$work/qmp"
+    qemu-system-x86_64 "${common[@]}" & qemu=$!
+    sleep 45; picture linger-45s; sleep 45; picture linger-90s; kill -9 $qemu; wait $qemu 2>/dev/null || true
 fi
 echo "::group::installed disk after its first start"; look || true; echo "::endgroup::"
 echo "::group::installed system log"; head -4000 "$out/installed-journal.txt" || true; echo "::endgroup::"
