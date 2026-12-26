@@ -6,7 +6,8 @@ It is built on Fedora 45 and updates itself.
 
 **Status: first version.** The home screen, app store, phone remote, parental
 controls and refresh rate matching have been tested in the real window manager.
-The finished installer has not been run on a PC yet, so try it on an empty drive.
+The USB installer has installed and started it in a virtual PC with UEFI. It has not
+been run on a real PC yet, so try it on an empty drive.
 
 ## Make the USB installer
 
