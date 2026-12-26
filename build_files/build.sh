@@ -41,6 +41,13 @@ dnf -y install --setopt=install_weak_deps=False --skip-unavailable "${packages[@
 rpm -q sway chromium python3-aiohttp python3-evdev python3-pillow python3-qrcode pipewire wireplumber \
     mesa-dri-drivers mesa-va-drivers-freeworld flatpak plymouth plymouth-plugin-script linux-firmware
 
+# Fedora keeps the driver for Xbox-style controllers in an extra package. It has
+# to match the kernel exactly.
+dnf -y install "kernel-modules-extra-$(rpm -q --qf '%{VERSION}-%{RELEASE}\n' kernel-core | sort -V | tail -1)"
+for driver in xpad hid-playstation hid-nintendo hid-steam uinput joydev btusb; do
+    modinfo -k "$(rpm -q --qf '%{VERSION}-%{RELEASE}.%{ARCH}\n' kernel-core | sort -V | tail -1)" "$driver" > /dev/null
+done
+
 if [ "$gpu" = nvidia ]; then
     dnf -y install --setopt=install_weak_deps=False \
         akmod-nvidia xorg-x11-drv-nvidia-cuda libva-nvidia-driver kernel-devel
