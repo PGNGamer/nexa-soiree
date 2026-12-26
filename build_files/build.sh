@@ -60,6 +60,10 @@ name=$(jq -r .name /usr/lib/nexa/nexa_tv/product.json)
 
 # Create the TV's user now. The installer makes the owner's account before the
 # first start, and it would otherwise get the number (1000) that this one needs.
+# Fedora keeps these groups in /usr/lib/group, where nobody can be added to them
+for group in input video render audio; do
+    grep -q "^$group:" /etc/group || grep "^$group:" /usr/lib/group >> /etc/group
+done
 systemd-sysusers /usr/lib/sysusers.d/nexa.conf
 [ "$(id -u nexa)" = 1000 ]
 for group in input video render audio; do id -nG nexa | grep -qw "$group"; done
