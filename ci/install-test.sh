@@ -92,7 +92,7 @@ if [ "$(convert "$out/installed-start-124s.png" -format '%[fx:mean*1000>5]' info
         rm -f "$work/qmp"
         night=$(date -u -d "TZ=\"America/Los_Angeles\" $(TZ=America/Los_Angeles date +%F) 03:50" +%FT%T)
         qemu-system-x86_64 "${common[@]}" -rtc "base=$night" & qemu=$!
-        for m in $(seq 5 5 60); do sleep 300; picture "night-$(printf %02d "$m")min"; done
+        for m in $(seq 5 5 50); do sleep 300; picture "night-$(printf %02d "$m")min"; done
         kill -9 $qemu; wait $qemu 2>/dev/null || true
     fi
 else
