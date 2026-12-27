@@ -628,9 +628,10 @@ function systemPage() {
   let busy = false, zones = null;
   return new List('Updates and time zone', () => [
     {label: 'Installed version', value: st.os.supported ? st.os.current.version || st.os.current.date : 'Unknown'},
-    st.os.waiting ? {label: 'Restart to finish updating', note: 'Your apps and sign-ins stay as they are.', act: () => go('power', {how: 'restart'})}
+    st.os.waiting ? {label: 'Restart to finish updating', note: st.settings.auto_update ? 'Or leave it. It installs tonight if nobody is using the TV.' : 'Your apps and sign-ins stay as they are.', act: () => go('power', {how: 'restart'})}
       : {label: busy ? 'Checking. You can keep using Nexa TV.' : 'Check for updates', off: busy, note: 'Nexa TV also checks by itself every night.', act: async () => { busy = true; draw(); try { const r = await go('check_updates'); toast(r.waiting ? 'Update ready. Restart to finish.' : 'Nexa TV is up to date.'); } finally { busy = false; draw(); } }},
-    st.os.previous && {label: 'Go back to the previous version', value: st.os.previous.date, act: () => confirm('Go back a version?', 'Nexa TV restarts on the earlier version. Your apps and sign-ins stay.', 'Go back', () => go('roll_back'))},
+    {label: 'Install updates', value: st.settings.auto_update ? 'At night' : 'When I restart', note: st.settings.auto_update ? 'Restarts between 3 and 6 in the morning, never during a game or a film.' : 'Updates still download by themselves.', act: () => set('auto_update', !st.settings.auto_update)},
+    st.os.previous && {label: 'Go back to the previous version', value: st.os.previous.date, act: () => confirm('Go back a version?', 'Nexa TV restarts on the earlier version and skips the one you have now. Your apps and sign-ins stay.', 'Go back', () => go('roll_back'))},
     {label: 'Time zone', gap: true, act: async () => {
       zones = zones || await go('time_zones');
       const areas = [...new Set(zones.map(z => z.split('/')[0]))];

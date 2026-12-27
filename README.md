@@ -102,3 +102,16 @@ uses it after the next restart. If a new version fails to start three times, the
 goes back to the one before by itself.
 
 Run the tests with `python3 -m pytest tests`.
+
+## Updates
+
+- **On GitHub:** a new version is built every night if Fedora or this project changed. It
+  is started in a virtual PC, and only released if its home screen opens.
+- **On the TV:** the PC looks for a released version at about 4 in the morning and
+  downloads it. It restarts to finish between 3 and 6, if nobody has touched it for half
+  an hour, nothing is playing, no game is open and no app is installing.
+- **If you use Sleep:** choosing Sleep with an update waiting restarts first, then sleeps.
+- **If a new version doesn't open the home screen:** the PC tries three times, goes back to
+  the version that worked, and skips the broken one.
+- To only update when you restart, open **Settings > Updates and time zone** and change
+  **Install updates**.

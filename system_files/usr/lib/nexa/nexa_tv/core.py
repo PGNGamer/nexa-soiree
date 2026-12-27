@@ -16,7 +16,7 @@ from urllib.parse import urlsplit
 
 import aiohttp
 
-from . import cdp, hardware, parental, phone, refresh, sink, system
+from . import cdp, hardware, parental, phone, refresh, sink, system, updates
 from .art import COLLECTIONS, Art
 from .controls import Controls
 from .icons import Icons
@@ -700,7 +700,8 @@ class Core:
         self.installed = await system.installed_apps()
         self.net = await system.network()
         await self.listen_buttons()
-        loops = [self.loop_windows, self.loop_video, self.loop_time, self.loop_slow, self.controls.run]
+        loops = [self.loop_windows, self.loop_video, self.loop_time, self.loop_slow, self.loop_update,
+                 self.controls.run]
         if self.shell_command:
             loops.append(self.loop_shell)
         for loop in loops:
@@ -879,9 +880,45 @@ class Core:
 
     async def mark_healthy(self) -> None:
         """This version starts properly, so the automatic roll back can stand down."""
+        then = self.store.data.pop("after_update", None)
+        if then:
+            self.store.save()
+            if time.time() - then["at"] < 3600:         # nobody asked for the light to come on
+                self.screen_off = True
+                await self.sway.run("output * power off")
+            else:
+                then = None
         await asyncio.sleep(20)
         if self.tv_clients:
             await system.helper("healthy")
+            if then and then["sleep"] and self.screen_off:     # still off: no button was pressed
+                await system.run("systemctl", "suspend")
+                self.last_input = time.monotonic()
+
+    # Updates ----------------------------------------------------------------
+
+    async def loop_update(self) -> None:
+        """Finish a downloaded update at night, when nobody is using the TV."""
+        while True:
+            await asyncio.sleep(300)
+            if self.store.settings["auto_update"] and not await self.not_now():
+                self.os = await system.os_status()
+                if self.os.get("waiting") and not await self.not_now():
+                    await self.finish_update(sleep=False)
+
+    async def not_now(self) -> str | None:
+        code, out = await system.run("systemctl", "--user", "is-active", "nexa-apps-update.service", timeout=8)
+        installing = bool(self.jobs or self.opening) or out in ("active", "activating")
+        return updates.why_wait(datetime.now(), time.monotonic() - self.last_input,
+                                self.running["app"] if self.running else None,
+                                bool(self.video.get("playing")), installing, updates.sound_playing())
+
+    async def finish_update(self, sleep: bool) -> None:
+        log.info("Restarting to finish an update")
+        await self.close_app()
+        self.store.data["after_update"] = {"at": time.time(), "sleep": sleep}
+        self.store.save()
+        await system.run("systemctl", "reboot")
 
     # Requests from the TV screen --------------------------------------------
 
@@ -1113,7 +1150,7 @@ class Core:
         self.need_admin()
         allowed = {
             "match_refresh": lambda v: v in ("off", "auto", "exact"), "vrr": lambda v: isinstance(v, bool),
-            "developer": lambda v: isinstance(v, bool),
+            "developer": lambda v: isinstance(v, bool), "auto_update": lambda v: isinstance(v, bool),
             "screensaver_minutes": lambda v: v in (0, 2, 5, 10, 20, 30),
             "screen_off_minutes": lambda v: v in (0, 15, 30, 60, 120),
             "art_collection": lambda v: v in COLLECTIONS, "art_seconds": lambda v: v in (30, 90, 300, 900),
@@ -1257,6 +1294,10 @@ class Core:
         verb = {"sleep": "suspend", "restart": "reboot", "off": "poweroff"}.get(a["how"])
         if not verb:
             raise Refused("Unknown request.")
+        if a["how"] == "sleep" and self.store.settings["auto_update"] and self.os.get("waiting") and not self.jobs:
+            # A PC that only ever sleeps would never get its updates. Restart first, then sleep.
+            await self.finish_update(sleep=True)
+            return
         await self.close_app()
         await system.run("systemctl", verb)
         self.last_input = time.monotonic()

@@ -8,6 +8,10 @@ on:
       run:
         description: Number of the run that made the installer
         required: true
+      update:
+        description: Also leave it on overnight and see if it updates itself
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -16,7 +20,7 @@ permissions:
 jobs:
   try:
     runs-on: ubuntu-26.04
-    timeout-minutes: 45
+    timeout-minutes: 110
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Free up disk space
@@ -27,6 +31,8 @@ jobs:
           RUN: ${{ inputs.run }}
         run: gh run download "$RUN" -R "$GITHUB_REPOSITORY" -n nexa-soiree-installer-standard -D done
       - name: Install and start it
+        env:
+          UPDATE_TEST: ${{ inputs.update && 'yes' || '' }}
         run: |
           sudo apt-get update -q
           sudo apt-get install -yq qemu-system-x86 qemu-utils ovmf imagemagick xorriso

@@ -1,0 +1,9 @@
+[Unit]
+Description=Look at whether the home screen opened
+
+[Timer]
+OnBootSec=6min
+AccuracySec=10s
+
+[Install]
+WantedBy=timers.target

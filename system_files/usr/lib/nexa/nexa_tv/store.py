@@ -18,6 +18,7 @@ DEFAULTS = {
         "vrr": True,
         "hdr": "off",                   # off | apps | always
         "developer": False,
+        "auto_update": True,            # restart by itself at night to finish an update
         "screensaver_minutes": 5,       # 0 = never
         "screen_off_minutes": 60,       # 0 = never
         "art_collection": "european",

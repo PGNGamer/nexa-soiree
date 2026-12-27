@@ -266,3 +266,199 @@ def test_reads_hardware_reports():
     va = "VAProfileAV1Profile0 : VAEntrypointVLD\nVAProfileHEVCMain10 : VAEntrypointVLD\nVAProfileH264High : VAEntrypointEncSlice\n"
     assert hardware.read_vainfo(va) == "AV1, HEVC 10-bit"
     assert hardware.size(16 * 2**30) == "16.0 GB" and hardware.size(None) == ""
+
+
+# Updates that install themselves ------------------------------------------------
+
+NIGHT = datetime(2026, 12, 28, 4, 10)
+MOVIE, GAME = {"kind": "web"}, {"kind": "game"}
+
+
+@pytest.mark.parametrize("now,idle,app,video,installing,sound,ok", [
+    (NIGHT, 7200, None, False, False, False, True),
+    (NIGHT, 7200, MOVIE, False, False, False, True),               # left open, but paused
+    (NIGHT, 60, None, False, False, False, False),                 # someone is there
+    (NIGHT, 7200, MOVIE, True, False, False, False),               # still watching
+    (NIGHT, 7200, MOVIE, False, False, True, False),               # music with no picture
+    (NIGHT, 7200, GAME, False, False, False, False),               # may not be saved
+    (NIGHT, 7200, None, False, True, False, False),                # installing an app
+    (NIGHT.replace(hour=2), 7200, None, False, False, False, False),
+    (NIGHT.replace(hour=6), 7200, None, False, False, False, False),
+    (NIGHT.replace(hour=20), 7200, None, False, False, False, False),
+])
+def test_only_restarts_when_nobody_would_notice(now, idle, app, video, installing, sound, ok):
+    from nexa_tv import updates
+    assert (updates.why_wait(now, idle, app, video, installing, sound) is None) == ok
+
+
+def test_notices_sound(tmp_path):
+    from nexa_tv import updates
+    (tmp_path / "a").write_text("closed\n")
+    assert not updates.sound_playing(str(tmp_path / "*"))
+    (tmp_path / "b").write_text("state: RUNNING\nowner_pid   : 1234\n")
+    assert updates.sound_playing(str(tmp_path / "*"))
+
+
+def make_core(tmp_path, monkeypatch, waiting=True):
+    """A real Core with no screen. Returns it and the list of commands it ran."""
+    import asyncio
+    from nexa_tv import core as c
+    ran = []
+
+    async def run(*cmd, **kw):
+        ran.append(" ".join(cmd))
+        return (3, "inactive") if "is-active" in cmd else (0, "")
+
+    async def helper(verb, timeout=60):
+        ran.append(verb)
+        return 0, json.dumps({"status": {"booted": {"image": {"imageDigest": "a"}}, "staged": {"image": {"imageDigest": "b"}} if waiting else None}})
+    real_sleep = asyncio.sleep
+    monkeypatch.setattr(c.system, "run", run)
+    monkeypatch.setattr(c.system, "helper", helper)
+    monkeypatch.setattr(c.updates, "sound_playing", lambda: False)
+    monkeypatch.setattr(c.asyncio, "sleep", lambda s: real_sleep(0))
+    core = c.Core(tmp_path / "data", tmp_path / "cache")
+
+    async def sway(cmd):
+        ran.append("sway " + cmd)
+        return True
+    core.sway.run = sway
+    return core, ran
+
+
+def go(coro):
+    import asyncio
+    return asyncio.run(coro)
+
+
+async def a_few_rounds(core):
+    import asyncio
+    task = asyncio.create_task(core.loop_update())
+    for _ in range(60):
+        await asyncio.sleep(0)
+    task.cancel()
+
+
+@pytest.mark.parametrize("quiet,on,waiting,restarts", [
+    (True, True, True, True), (False, True, True, False), (True, False, True, False), (True, True, False, False)])
+def test_night_update(tmp_path, monkeypatch, quiet, on, waiting, restarts):
+    from nexa_tv import core as c
+    core, ran = make_core(tmp_path, monkeypatch, waiting)
+    core.store.settings["auto_update"] = on
+    monkeypatch.setattr(c.updates, "why_wait", lambda *a: None if quiet else "busy")
+    go(a_few_rounds(core))
+    assert ("systemctl reboot" in ran) == restarts
+
+
+def test_sleep_finishes_a_waiting_update_first(tmp_path, monkeypatch):
+    core, ran = make_core(tmp_path, monkeypatch)
+    core.os = {"waiting": {"digest": "b"}}
+    go(core.op_power({"how": "sleep"}))
+    assert "systemctl reboot" in ran and "systemctl suspend" not in ran
+
+    # After the restart it stays dark and goes to sleep, once.
+    core, ran = make_core(tmp_path, monkeypatch)
+    core.tv_clients.add(1)
+    go(core.mark_healthy())
+    assert ran == ["sway output * power off", "healthy", "systemctl suspend"]
+    core, ran = make_core(tmp_path, monkeypatch)
+    core.tv_clients.add(1)
+    go(core.mark_healthy())
+    assert ran == ["healthy"]
+
+
+def test_a_button_after_the_update_keeps_it_awake(tmp_path, monkeypatch):
+    from nexa_tv import core as c
+    core, ran = make_core(tmp_path, monkeypatch)
+    core.store.data["after_update"] = {"at": c.time.time(), "sleep": True}
+    core.tv_clients.add(1)
+
+    async def press(seconds):
+        await core.touch()
+    monkeypatch.setattr(c.asyncio, "sleep", press)
+
+    async def no_push(*a): pass
+    core.push = no_push
+    go(core.mark_healthy())
+    assert "systemctl suspend" not in ran and "sway output * power on" in ran
+
+
+def test_sleep_is_plain_sleep_without_an_update(tmp_path, monkeypatch):
+    core, ran = make_core(tmp_path, monkeypatch)
+    core.os = {"waiting": None}
+    go(core.op_power({"how": "sleep"}))
+    assert ran == ["systemctl suspend"]
+
+
+@pytest.fixture
+def pc(tmp_path):
+    """The two root scripts, with a pretend bootc, skopeo and systemctl."""
+    import os
+    import subprocess
+    tools, state, scripts = tmp_path / "bin", tmp_path / "state", tmp_path / "scripts"
+    for d in (tools, state, scripts):
+        d.mkdir()
+    fake = {
+        "bootc": f'''#!/bin/bash
+cd {tmp_path}
+case "$1" in
+  status) printf '{{"spec":{{"image":{{"image":"ghcr.io/x/y:latest"}}}},"status":{{"booted":{{"image":{{"imageDigest":"%s"}}}},"rollback":{{"image":{{"imageDigest":"%s"}}}}}}}}' "$(cat booted)" "$(cat previous)" ;;
+  *) echo "bootc $1" >> ran ;;
+esac''',
+        "skopeo": f'#!/bin/bash\ncat {tmp_path}/online', "systemctl": f'#!/bin/bash\necho "systemctl ${{@: -1}}" >> {tmp_path}/ran',
+    }
+    for name, text in fake.items():
+        (tools / name).write_text(text)
+        (tools / name).chmod(0o755)
+    folder = Path(art.__file__).parents[3] / "libexec/nexa"
+    for name in ("nexa-system", "nexa-boot-check"):
+        text = (folder / name).read_text().replace("${NEXA_TEST_PATH:-}", "").replace("PATH=/usr/sbin", f"PATH={tools}:/usr/sbin")
+        (scripts / name).write_text(text)
+
+    class PC:
+        def __setitem__(self, name, value): (tmp_path / name).write_text(value)
+        def saved(self, name): return (state / name).read_text().strip() if (state / name).exists() else None
+
+        def __call__(self, script, *args):
+            (tmp_path / "ran").write_text("")
+            subprocess.run(["bash", scripts / script, *args], check=True, env={**os.environ, "NEXA_STATE_DIR": str(state)})
+            return (tmp_path / "ran").read_text().split("\n")[:-1]
+    p = PC()
+    p["booted"], p["previous"], p["online"] = "old", "older", "new"
+    return p
+
+
+def test_broken_update_goes_back_and_stays_back(pc):
+    pc("nexa-system", "healthy")
+    assert pc("nexa-system", "nightly") == ["bootc upgrade"]
+    pc["booted"], pc["previous"] = "new", "old"
+    for _ in range(3):                                      # the home screen never opens
+        assert pc("nexa-boot-check") == []
+        assert pc("nexa-boot-check", "late") == ["systemctl reboot"]
+    assert pc("nexa-boot-check") == ["bootc rollback", "systemctl reboot"]
+    pc["booted"], pc["previous"] = "old", "new"
+    assert pc("nexa-boot-check") == [] and pc("nexa-boot-check", "late") == []
+    assert pc("nexa-system", "nightly") == []               # not the broken one again
+    pc["online"] = "newer"
+    assert pc("nexa-system", "nightly") == ["bootc upgrade"] and pc.saved("skip") is None
+
+
+def test_good_update_is_left_alone(pc):
+    pc("nexa-system", "healthy")
+    pc["booted"], pc["previous"] = "new", "old"
+    pc("nexa-boot-check")
+    pc("nexa-system", "healthy")
+    assert pc("nexa-boot-check", "late") == [] and pc("nexa-boot-check") == []
+
+
+def test_first_start_never_restarts_itself(pc):
+    """With no working version to go back to, restarting would only loop."""
+    for _ in range(6):
+        assert pc("nexa-boot-check") == [] and pc("nexa-boot-check", "late") == []
+
+
+def test_going_back_by_hand_skips_that_version(pc):
+    pc["booted"], pc["online"] = "new", "new"
+    assert pc("nexa-system", "rollback") == ["bootc rollback"]
+    assert pc("nexa-system", "nightly") == []
+    assert pc("nexa-system", "update") == ["bootc upgrade"]     # asking for it still works

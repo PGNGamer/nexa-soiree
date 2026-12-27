@@ -76,6 +76,8 @@ if [ "$kind" = disk ]; then
     sudo journalctl -D "$journal" --no-pager -o short-monotonic > "$out/journal.txt" || true
     sudo umount "$work/root"; sudo qemu-nbd -d /dev/nbd0
     grep -q "efi: EFI v" "$out/journal.txt" && echo "UEFI: yes" || { echo "UEFI: NO"; exit 1; }
+    # Soirée says this itself, 20 seconds after its home screen has loaded
+    grep -q "COMMAND=.*nexa-system healthy" "$out/journal.txt" && echo "HOME SCREEN: opened" || { echo "HOME SCREEN: did not open"; exit 1; }
 else
     kill $qemu || true
 fi

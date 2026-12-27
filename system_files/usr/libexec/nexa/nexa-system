@@ -8,8 +8,23 @@ digest() { bootc status --json | jq -r '.status.booted.image.imageDigest // empt
 
 case "${1:-}" in
     status)   exec bootc status --json ;;
-    update)   rm -f "$state/hold-updates"; exec bootc upgrade ;;
-    rollback) exec bootc rollback ;;
+    update)   rm -f "$state/skip"; exec bootc upgrade ;;
+    nightly)
+        # After going back a version, don't bring the same one straight back.
+        if [ -s "$state/skip" ]; then
+            image=$(bootc status --json | jq -r '.spec.image.image // empty')
+            newest=$(skopeo inspect --no-tags --format '{{.Digest}}' "docker://$image")
+            [ "$newest" != "$(cat "$state/skip")" ] || { echo "Still the version that was turned down. Waiting for a newer one."; exit 0; }
+        fi
+        bootc upgrade
+        rm -f "$state/skip"
+        ;;
+    rollback)
+        current=$(digest)
+        bootc rollback
+        mkdir -p "$state"
+        printf '%s\n' "$current" > "$state/skip"
+        ;;
     memory)   dmidecode -t 17 | grep -v -i serial ;;      # memory sticks, for Developer mode
     healthy)
         # This version reached the home screen, so the boot check can trust it.

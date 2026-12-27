@@ -6,6 +6,17 @@ PATH=${NEXA_TEST_PATH:-}/usr/sbin:/usr/bin
 state=${NEXA_STATE_DIR:-/var/lib/nexa}
 mkdir -p "$state"
 
+# "late" runs six minutes after the start. If the home screen still hasn't
+# opened, try again without waiting for somebody to notice.
+if [ "${1:-}" = late ]; then
+    [ -s "$state/tries" ] || exit 0         # removed as soon as the home screen works
+    status=$(bootc status --json)
+    previous=$(jq -r '.status.rollback.image.imageDigest // empty' <<<"$status")
+    [ -n "$previous" ] && [ "$(cat "$state/good" 2>/dev/null || true)" = "$previous" ] || exit 0
+    echo "The home screen didn't open. Restarting."
+    exec systemctl --no-block reboot
+fi
+
 status=$(bootc status --json)
 current=$(jq -r '.status.booted.image.imageDigest // empty' <<<"$status")
 previous=$(jq -r '.status.rollback.image.imageDigest // empty' <<<"$status")
@@ -22,7 +33,7 @@ sync -f "$state/tries"
 if [ "$count" -gt 3 ] && [ -n "$previous" ] && [ "$(cat "$state/good" 2>/dev/null || true)" = "$previous" ]; then
     echo "This version didn't start three times. Going back to the previous one."
     rm -f "$state/tries"
-    touch "$state/hold-updates"     # stops tonight's update from bringing it straight back
+    printf '%s\n' "$current" > "$state/skip"     # stops tonight's update from bringing it straight back
     bootc rollback
     systemctl --no-block reboot
 fi

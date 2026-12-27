@@ -5,8 +5,6 @@ After=network-online.target
 
 [Service]
 Type=oneshot
-# After an automatic roll back, wait three days for a fixed version.
-ExecCondition=/bin/bash -c '[ -z "$(find /var/lib/nexa/hold-updates -mtime -3 2>/dev/null)" ]'
-ExecStart=/usr/bin/bootc upgrade
+ExecStart=/usr/libexec/nexa/nexa-system nightly
 Nice=15
 IOSchedulingClass=idle

@@ -92,7 +92,7 @@ fc-cache -f || true
 
 # --- Services ---------------------------------------------------------------
 systemctl set-default graphical.target
-systemctl enable nexa-session.service nexa-boot-check.service nexa-update.timer \
+systemctl enable nexa-session.service nexa-boot-check.service nexa-boot-retry.timer nexa-update.timer \
     NetworkManager.service bluetooth.service
 systemctl --global enable nexa-apps-update.timer pipewire.socket pipewire-pulse.socket wireplumber.service
 # Not needed on a TV. bootc's own updater restarts without asking, so ours replaces it.
@@ -116,11 +116,11 @@ done
 
 # --- Checks: better to fail here than on the TV ------------------------------
 PYTHONPATH=/usr/lib/nexa PYTHONDONTWRITEBYTECODE=1 python3 -c 'import nexa_tv.core, nexa_tv.server, evdev, qrcode'
-for tool in sway swaybg swaynag chromium-browser wtype playerctl wpctl cec-ctl inputattach nmcli bluetoothctl flatpak bootc jq; do
+for tool in sway swaybg swaynag chromium-browser wtype playerctl wpctl cec-ctl inputattach nmcli bluetoothctl flatpak bootc jq skopeo; do
     command -v "$tool"
 done
 visudo -cf /etc/sudoers.d/nexa
-systemd-analyze verify /usr/lib/systemd/system/nexa-{session,boot-check,update}.service
+systemd-analyze verify /usr/lib/systemd/system/nexa-{session,boot-check,boot-retry,update}.service
 
 dnf clean all
 rm -rf /var/cache/* /var/log/* /var/lib/dnf /run/* 2>/dev/null || true

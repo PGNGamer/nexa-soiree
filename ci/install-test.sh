@@ -25,6 +25,14 @@ user --name=david --gecos="A Person" --groups=wheel --password=test --plaintext
 poweroff
 KS
 cat "$(dirname "$0")/../installer/finish.ks" >> "$work/ks.cfg"      # the same last step the real installer does
+[ -z "${UPDATE_TEST:-}" ] || cat >> "$work/ks.cfg" <<'KS'
+%post
+# Only for this test: keep the pretend time, and check at four exactly
+ln -sf /dev/null /etc/systemd/system/chronyd.service
+mkdir -p /etc/systemd/system/nexa-update.timer.d
+printf '[Timer]\nRandomizedDelaySec=0\n' > /etc/systemd/system/nexa-update.timer.d/test.conf
+%end
+KS
 xorriso -as mkisofs -quiet -V OEMDRV -o "$work/ks.iso" "$work/ks.cfg"
 common=(-machine "q35,accel=kvm" -cpu host -smp 4 -m 8G -display none
     -drive "if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd"
@@ -78,6 +86,15 @@ for t in 4 4 6 10 20 40 40; do sleep $t; n=$((${n:-0} + t)); picture "installed-
 kill -9 $qemu; wait $qemu 2>/dev/null || true
 if [ "$(convert "$out/installed-start-124s.png" -format '%[fx:mean*1000>5]' info:)" = 1 ]; then
     echo "INSTALL: the installed disk shows a picture"
+    if [ -n "${UPDATE_TEST:-}" ]; then
+        # Leave it alone from ten to four at night and see if it updates itself.
+        # The clock is only ever moved within today, so secure connections work.
+        rm -f "$work/qmp"
+        night=$(date -u -d "TZ=\"America/Los_Angeles\" $(TZ=America/Los_Angeles date +%F) 03:50" +%FT%T)
+        qemu-system-x86_64 "${common[@]}" -rtc "base=$night" & qemu=$!
+        for m in $(seq 5 5 60); do sleep 300; picture "night-$(printf %02d "$m")min"; done
+        kill -9 $qemu; wait $qemu 2>/dev/null || true
+    fi
 else
     echo "INSTALL: BLACK SCREEN. Starting once more with everything written to the log."
     sudo modprobe nbd max_part=16; sudo qemu-nbd -c /dev/nbd0 "$work/disk.qcow2"; sleep 3
@@ -95,5 +112,12 @@ else
     sleep 45; picture linger-45s; sleep 45; picture linger-90s; kill -9 $qemu; wait $qemu 2>/dev/null || true
 fi
 echo "::group::installed disk after its first start"; look || true; echo "::endgroup::"
+if [ -n "${UPDATE_TEST:-}" ]; then
+    echo "::group::update"
+    grep -E "nexa-update|nexa-system|finish an update|Reached target.*(Reboot|Power)|Linux version|Queued for next boot|bootc" "$out/installed-journal.txt" | cut -c1-220 | head -200 || true
+    echo "::endgroup::"
+    starts=$(sed -n '/finish an update/,$p' "$out/installed-journal.txt" | grep -c "nexa-system healthy" || true)
+    [ "$starts" -ge 1 ] && echo "UPDATE: it updated itself and the home screen opened again" || echo "UPDATE: DID NOT HAPPEN"
+fi
 echo "::group::installed system log"; head -4000 "$out/installed-journal.txt" || true; echo "::endgroup::"
 echo "::group::installed serial"; tr -cd '\11\12\15\40-\176' < "$out/installed-serial.txt" | tail -2500 || true; echo "::endgroup::"

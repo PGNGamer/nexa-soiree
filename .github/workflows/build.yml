@@ -12,10 +12,6 @@ on:
         description: Also make the USB installer
         type: boolean
         default: true
-      quick:
-        description: Only build and test, without the USB installer
-        type: boolean
-        default: false
       nvidia:
         description: Also build the NVIDIA version
         type: boolean
@@ -55,14 +51,32 @@ jobs:
         run: |
           owner=${GITHUB_REPOSITORY_OWNER,,}
           suffix=${{ matrix.gpu == 'nvidia' && '-nvidia' || '' }}
+          # Finished PCs only ever look at "latest". New versions wait in "testing"
+          # until they have started properly in a virtual PC.
           echo "IMAGE=ghcr.io/$owner/nexa-soiree$suffix:latest" >> "$GITHUB_ENV"
+          echo "WAITING=ghcr.io/$owner/nexa-soiree$suffix:testing" >> "$GITHUB_ENV"
       - name: Build the operating system
         run: |
           sudo podman build --pull=newer --build-arg GPU=${{ matrix.gpu }} \
             --label "org.opencontainers.image.version=$(date -u +%Y.%m.%d)" \
             --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" \
             -t "$IMAGE" .
+      - name: See if anything changed
+        # Otherwise every PC would download and restart for nothing each night
+        id: new
+        run: |
+          contents=$( { sudo podman run --rm "$IMAGE" rpm -qa | sort
+            git rev-parse HEAD:system_files HEAD:build_files HEAD:Containerfile; } | sha256sum | cut -c1-64)
+          echo "CONTENTS=$contents" >> "$GITHUB_ENV"
+          released=$(skopeo inspect --no-tags "docker://$IMAGE" | jq -r '.Labels["soiree.contents"] // empty' || true)
+          if [ "$GITHUB_EVENT_NAME" = schedule ] && [ "$released" = "$contents" ]; then
+            echo "Nothing changed since the last release."
+            echo "go=no" >> "$GITHUB_OUTPUT"
+          else
+            echo "go=yes" >> "$GITHUB_OUTPUT"
+          fi
       - name: Split it into small pieces
+        if: steps.new.outputs.go == 'yes'
         # So an update only downloads what changed, and installing needs less memory
         run: |
           mkdir -p chunks
@@ -72,6 +86,7 @@ jobs:
             -v "$PWD/chunks/config.json:/chunkah-config.json:ro" -v "$PWD/chunks:/run/out" \
             quay.io/coreos/chunkah:latest build --compressed --max-layers 128 --prune /sysroot/ \
             --label ostree.commit- --label ostree.final-diffid- \
+            --label "soiree.contents=$CONTENTS" \
             --config /chunkah-config.json --output oci:/run/out/chunked
           new=$(sudo podman pull -q "oci:$PWD/chunks/chunked")
           sudo podman tag "$new" "$IMAGE"
@@ -79,16 +94,40 @@ jobs:
           sudo podman image prune -f
           sudo podman run --rm "$IMAGE" bootc container lint
           sudo podman inspect "$IMAGE" --format 'pieces: {{len .RootFS.Layers}}, version: {{index .Labels "org.opencontainers.image.version"}}'
-      - name: Publish it for updates
+      - name: Upload it for testing
+        if: steps.new.outputs.go == 'yes'
         env:
           TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           echo "$TOKEN" | sudo podman login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
-          sudo podman push "$IMAGE"
-      - name: Let the installer builder work on Ubuntu 26.04
-        if: inputs.installer || inputs.quick
+          sudo podman push --digestfile digest "$IMAGE" "docker://$WAITING"
+          echo "uploaded $(cat digest), here it is $(sudo podman inspect "$IMAGE" --format '{{.Digest}}')"
+      - name: Let the disk image builder work on Ubuntu 26.04
+        if: steps.new.outputs.go == 'yes'
         # Ubuntu's rule for bwrap blocks the mounts that image-builder needs
         run: sudo apparmor_parser -R /etc/apparmor.d/bwrap-userns-restrict || true
+      - name: Start it in a virtual PC
+        id: boot
+        # The NVIDIA version can't be tested here. There is no such card.
+        if: steps.new.outputs.go == 'yes' && matrix.gpu == 'standard'
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq qemu-system-x86 qemu-utils ovmf imagemagick xorriso
+          sudo chmod 666 /dev/kvm
+          rm -rf output; mkdir -p output
+          sudo podman run --rm --privileged --security-opt label=type:unconfined_t \
+            -v ./output:/output -v /var/lib/containers/storage:/var/lib/containers/storage \
+            ghcr.io/osbuild/image-builder-cli:latest build --output-dir /output \
+            --bootc-ref "$IMAGE" --bootc-default-fs ext4 --bootc-no-default-kernel-args qcow2
+          sudo chown -R "$USER" output
+          bash ci/boot-test.sh disk "$(find output -name '*.qcow2' | head -1)" shots
+          rm -rf output
+      - name: Release it to every PC
+        # Only reached if the home screen opened above. Same bytes, new name.
+        if: steps.new.outputs.go == 'yes'
+        run: |
+          sudo skopeo copy --preserve-digests "docker://${WAITING%:*}@$(cat digest)" "docker://$IMAGE"
+          echo "RELEASED $(cat digest)"
       - name: Make the USB installer
         if: inputs.installer
         run: |
@@ -105,6 +144,7 @@ jobs:
           test -s "$iso"
           mkdir -p done
           mv "$iso" done/nexa-soiree-${{ matrix.gpu }}.iso
+          rm -rf output
           cd done && sha256sum ./*.iso > SHA256SUMS
       - name: Save the installer
         if: inputs.installer
@@ -114,26 +154,11 @@ jobs:
           path: done
           compression-level: 0
           retention-days: 7
-      - name: Start it in a virtual PC
-        id: boot
-        if: (inputs.installer || inputs.quick) && matrix.gpu == 'standard'
-        continue-on-error: true
+      - name: Install it in a virtual PC
+        if: inputs.installer && matrix.gpu == 'standard'
         run: |
-          sudo apt-get update -q
-          sudo apt-get install -yq qemu-system-x86 qemu-utils ovmf imagemagick xorriso
-          sudo chmod 666 /dev/kvm
-          rm -rf output; mkdir -p output
-          sudo podman run --rm --privileged --security-opt label=type:unconfined_t \
-            -v ./output:/output -v /var/lib/containers/storage:/var/lib/containers/storage \
-            ghcr.io/osbuild/image-builder-cli:latest build --output-dir /output \
-            --bootc-ref "$IMAGE" --bootc-default-fs ext4 --bootc-no-default-kernel-args qcow2
-          sudo chown -R "$USER" output
-          bash ci/boot-test.sh disk "$(find output -name '*.qcow2' | head -1)" shots
-          rm -rf output
-          if ls done/*.iso; then
-            bash ci/boot-test.sh iso done/*.iso shots
-            bash ci/install-test.sh done/*.iso "$IMAGE" shots
-          fi
+          bash ci/boot-test.sh iso done/*.iso shots
+          bash ci/install-test.sh done/*.iso "$IMAGE" shots
       - name: Show what the virtual PC did
         if: always() && steps.boot.outcome != 'skipped' && matrix.gpu == 'standard'
         run: |
