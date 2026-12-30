@@ -116,6 +116,29 @@ goes back to the one before by itself.
 
 Run the tests with `python3 -m pytest tests`.
 
+## Raspberry Pi 5
+
+There is a second build for a Raspberry Pi 5. It is Raspberry Pi OS Lite with the same
+Soirée on top, because that is where the Pi's sound, video chip and pins work today.
+
+**Status: built, never started on a real Pi.** GitHub builds the image on an ARM computer
+and opens Soirée's home screen in the image's own software before keeping it. That proves
+the software runs on ARM. It proves nothing about the Pi's own hardware: picture, sound,
+Wi-Fi, the remote and start-up are all untried.
+
+- **Make it:** on GitHub, open **Actions > Build the Raspberry Pi image > Run workflow** and
+  tick **Save the image**. Download `soiree-pi5` from the finished run and unzip it.
+- **Flash it:** in Raspberry Pi Imager choose **Use custom** and pick `soiree-pi5.img.xz`.
+  Filling in Imager's own settings (a user name, Wi-Fi, SSH) should give you a way to log
+  in for repairs. That is untried too.
+- **What is different from the PC build:**
+  - No updates yet. A new version means flashing again.
+  - Steam, Plex HTPC, Spotify and PCSX2 are not in the store: they have no ARM version.
+  - The web player is Chrome for ARM and comes with the image.
+  - Wi-Fi starts set to the United States (`WIFI_COUNTRY` in `pi/setup.sh`).
+- **Where things are:** `pi/build-image.sh` builds it, `pi/setup.sh` runs inside the image,
+  `pi/test-home.sh` is the home-screen check, and `pi/files/` holds what differs on a Pi.
+
 ## Updates
 
 - **Versions** are numbered, such as 1.0.55. The first two numbers are in the `VERSION`
