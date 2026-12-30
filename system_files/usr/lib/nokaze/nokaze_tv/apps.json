@@ -13,19 +13,19 @@
  {"id": "twitch", "name": "Twitch", "cat": "Watch", "kind": "web", "url": "https://www.twitch.tv/", "domains": ["twitch.tv"], "about": "Live streams"},
  {"id": "youtubekids", "name": "YouTube Kids", "cat": "Watch", "kind": "web", "url": "https://www.youtubekids.com/", "domains": ["youtubekids.com", "accounts.google.com"], "about": "Videos picked for children", "kid_default": true},
  {"id": "pbskids", "name": "PBS KIDS", "cat": "Watch", "kind": "web", "url": "https://pbskids.org/videos", "domains": ["pbskids.org"], "about": "Free shows for children", "kid_default": true},
- {"id": "steam", "name": "Steam", "cat": "Games", "kind": "game", "flatpak": "com.valvesoftware.Steam", "args": ["-gamepadui"], "about": "Your Steam library in the TV layout. The first start downloads updates and takes a few minutes.", "hdr": true, "hdr_env": ["PROTON_ENABLE_WAYLAND=1", "PROTON_ENABLE_HDR=1"]},
+ {"id": "steam", "name": "Steam", "cat": "Games", "kind": "game", "flatpak": "com.valvesoftware.Steam", "args": ["-gamepadui"], "about": "Your Steam library in the TV layout. The first start downloads updates and takes a few minutes.", "hdr": true, "hdr_env": ["PROTON_ENABLE_WAYLAND=1", "PROTON_ENABLE_HDR=1"], "only": ["x86_64"]},
  {"id": "moonlight", "name": "Moonlight", "cat": "Games", "kind": "game", "flatpak": "com.moonlight_stream.Moonlight", "args": [], "about": "Play games from another gaming PC in the house", "hdr": true},
  {"id": "prism", "name": "Prism Launcher", "cat": "Games", "kind": "game", "flatpak": "org.prismlauncher.PrismLauncher", "args": [], "about": "Minecraft with modpacks. Works best with a mouse and keyboard."},
  {"id": "heroic", "name": "Heroic Games Launcher", "cat": "Games", "kind": "game", "flatpak": "com.heroicgameslauncher.hgl", "args": [], "about": "Games from Epic, GOG and Amazon"},
  {"id": "emulators", "name": "RetroArch", "cat": "Games", "kind": "game", "flatpak": "org.libretro.RetroArch", "args": ["--fullscreen"], "about": "Classic consoles in one app"},
  {"id": "dolphin", "name": "Dolphin", "cat": "Games", "kind": "game", "flatpak": "org.DolphinEmu.dolphin-emu", "args": [], "about": "GameCube and Wii games"},
- {"id": "pcsx2", "name": "PCSX2", "cat": "Games", "kind": "game", "flatpak": "net.pcsx2.PCSX2", "args": ["-fullscreen", "-bigpicture"], "about": "PlayStation 2 games"},
+ {"id": "pcsx2", "name": "PCSX2", "cat": "Games", "kind": "game", "flatpak": "net.pcsx2.PCSX2", "args": ["-fullscreen", "-bigpicture"], "about": "PlayStation 2 games", "only": ["x86_64"]},
  {"id": "ppsspp", "name": "PPSSPP", "cat": "Games", "kind": "game", "flatpak": "org.ppsspp.PPSSPP", "args": ["--fullscreen"], "about": "PSP games"},
  {"id": "chiaki", "name": "chiaki-ng", "cat": "Games", "kind": "game", "flatpak": "io.github.streetpea.Chiaki4deck", "args": [], "about": "Play your PS4 or PS5 from this TV"},
  {"id": "geforcenow", "name": "GeForce NOW", "cat": "Games", "kind": "web", "url": "https://play.geforcenow.com/", "domains": ["geforcenow.com", "nvidia.com"], "about": "Cloud gaming from NVIDIA", "pad": true},
  {"id": "xboxcloud", "name": "Xbox Cloud Gaming", "cat": "Games", "kind": "web", "url": "https://www.xbox.com/play", "domains": ["xbox.com", "live.com", "microsoft.com"], "about": "Cloud gaming from Xbox", "pad": true},
- {"id": "plex", "name": "Plex", "cat": "Your library", "kind": "native", "flatpak": "tv.plex.PlexHTPC", "logo": "https://www.plex.tv/about/", "args": [], "about": "Your Plex server, up to 4K"},
+ {"id": "plex", "name": "Plex", "cat": "Your library", "kind": "native", "flatpak": "tv.plex.PlexHTPC", "logo": "https://www.plex.tv/about/", "args": [], "about": "Your Plex server, up to 4K", "only": ["x86_64"]},
  {"id": "jellyfin", "name": "Jellyfin", "cat": "Your library", "kind": "native", "flatpak": "org.jellyfin.JellyfinDesktop", "args": ["--fullscreen", "--tv"], "about": "Your Jellyfin server"},
  {"id": "kodi", "name": "Kodi", "cat": "Your library", "kind": "native", "flatpak": "tv.kodi.Kodi", "args": ["-fs"], "about": "Films, music and photos on this PC or your network"},
- {"id": "spotify", "name": "Spotify", "cat": "Music", "kind": "native", "flatpak": "com.spotify.Client", "args": [], "about": "Music and podcasts"}
+ {"id": "spotify", "name": "Spotify", "cat": "Music", "kind": "native", "flatpak": "com.spotify.Client", "args": [], "about": "Music and podcasts", "only": ["x86_64"]}
 ]

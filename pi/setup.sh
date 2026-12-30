@@ -10,7 +10,7 @@ echo "BASE $PRETTY_NAME, kernel packages: $(dpkg-query -W -f '${Package} ' 'linu
 
 # --- Software -----------------------------------------------------------------
 apt-get update -q
-apt-get install -yq --no-install-recommends \
+apt-get install -yq --no-install-recommends -o Dpkg::Options::=--force-confold \
     sway swaybg xwayland wtype playerctl grim \
     python3 python3-aiohttp python3-evdev python3-pil python3-qrcode \
     flatpak plymouth plymouth-themes pipewire pipewire-pulse wireplumber \
@@ -18,7 +18,7 @@ apt-get install -yq --no-install-recommends \
     libgl1-mesa-dri libegl1 libgles2 fonts-noto-core fonts-noto-color-emoji fontconfig
 # Chrome for ARM, from Google's own package list. It carries the part that
 # Netflix and the other streaming sites need.
-apt-get install -yq --no-install-recommends google-chrome-stable
+apt-get install -yq --no-install-recommends -o Dpkg::Options::=--force-confold google-chrome-stable
 google-chrome-stable --version
 
 # --- The TV's user --------------------------------------------------------------
@@ -41,6 +41,7 @@ systemctl list-unit-files 'userconf*' 'cloud-*' --no-legend || true
 systemctl mask userconfig.service || true
 
 # --- Boot screen ------------------------------------------------------------------
+mv /etc/nokaze/plymouthd.conf /etc/plymouth/plymouthd.conf
 plymouth-set-default-theme nokaze
 boot=/boot/firmware
 sed -i 's/ quiet\b//; s/ splash\b//; s/ plymouth.ignore-serial-consoles\b//' $boot/cmdline.txt

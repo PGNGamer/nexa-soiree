@@ -47,7 +47,7 @@ install -m755 "$sys/usr/bin/nokaze-ctl" "$sys/usr/bin/nokaze-session" "$root/usr
 install -m644 "$sys/etc/nokaze/sway.conf" "$root/etc/nokaze/"
 install -m644 "$sys/etc/pam.d/nokaze-session" "$root/etc/pam.d/"
 install -m440 "$sys/etc/sudoers.d/nokaze" "$root/etc/sudoers.d/"
-install -m644 "$sys/etc/plymouth/plymouthd.conf" "$root/etc/plymouth/"
+install -m644 "$sys/etc/plymouth/plymouthd.conf" "$root/etc/nokaze/plymouthd.conf"     # put in place after Plymouth is installed
 cp -a "$sys/usr/share/plymouth/themes/nokaze" "$root/usr/share/plymouth/themes/"
 cp -a "$sys/usr/share/wireplumber/wireplumber.conf.d/." "$root/usr/share/wireplumber/wireplumber.conf.d/"
 install -m644 "$sys/usr/lib/systemd/system/nokaze-session.service" "$root/usr/lib/systemd/system/"
