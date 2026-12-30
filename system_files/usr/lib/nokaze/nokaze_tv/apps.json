@@ -24,7 +24,7 @@
  {"id": "chiaki", "name": "chiaki-ng", "cat": "Games", "kind": "game", "flatpak": "io.github.streetpea.Chiaki4deck", "args": [], "about": "Play your PS4 or PS5 from this TV"},
  {"id": "geforcenow", "name": "GeForce NOW", "cat": "Games", "kind": "web", "url": "https://play.geforcenow.com/", "domains": ["geforcenow.com", "nvidia.com"], "about": "Cloud gaming from NVIDIA", "pad": true},
  {"id": "xboxcloud", "name": "Xbox Cloud Gaming", "cat": "Games", "kind": "web", "url": "https://www.xbox.com/play", "domains": ["xbox.com", "live.com", "microsoft.com"], "about": "Cloud gaming from Xbox", "pad": true},
- {"id": "plex", "name": "Plex", "cat": "Your library", "kind": "native", "flatpak": "tv.plex.PlexHTPC", "logo": "https://www.plex.tv/", "args": [], "about": "Your Plex server, up to 4K"},
+ {"id": "plex", "name": "Plex", "cat": "Your library", "kind": "native", "flatpak": "tv.plex.PlexHTPC", "logo": "https://www.plex.tv/about/", "args": [], "about": "Your Plex server, up to 4K"},
  {"id": "jellyfin", "name": "Jellyfin", "cat": "Your library", "kind": "native", "flatpak": "org.jellyfin.JellyfinDesktop", "args": ["--fullscreen", "--tv"], "about": "Your Jellyfin server"},
  {"id": "kodi", "name": "Kodi", "cat": "Your library", "kind": "native", "flatpak": "tv.kodi.Kodi", "args": ["-fs"], "about": "Films, music and photos on this PC or your network"},
  {"id": "spotify", "name": "Spotify", "cat": "Music", "kind": "native", "flatpak": "com.spotify.Client", "args": [], "about": "Music and podcasts"}
