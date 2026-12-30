@@ -23,7 +23,7 @@ from PIL import Image, ImageDraw  # noqa: E402
 TILE, GAP = 172, 44
 
 
-async def look(box, pages) -> None:
+async def look(pages) -> None:
     """Says what each page answers and which icons it lists."""
     import aiohttp
     headers = {"User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140 Safari/537.36",
@@ -51,7 +51,7 @@ def main() -> int:
         for a in apps:
             print(f"LOGO {a['id']} is {a['name']}")
         logging.basicConfig(level=logging.INFO)
-        asyncio.run(look(box, pages))
+        asyncio.run(look(pages))
     (out / "logos").mkdir(parents=True, exist_ok=True)
     box = icons.Icons(out / "logos", [])
     asyncio.run(box.update(apps))
