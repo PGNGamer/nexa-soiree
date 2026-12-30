@@ -83,6 +83,7 @@ class Core:
         self.profile_id: str | None = None
         self.running: dict | None = None
         self.opening: str | None = None
+        self.failed: dict | None = None         # the last app that closed before its window came
         self.front = HOME
         self.jobs: dict[str, float] = {}
         self.installed: set[str] = set()
@@ -421,13 +422,25 @@ class Core:
 
     async def watch(self, run: dict) -> None:
         await run["proc"].wait()
+        ended = time.monotonic()
+        # Some apps start a second program and let the first one end. That is
+        # not closing: wait for as long as the app is listed and has a window.
+        while self.running is run and run["app"]["kind"] != "web":
+            if not await system.app_running(run["app"]["flatpak"]):
+                break
+            if time.monotonic() - ended > 25 and not await self.app_windows():
+                await system.run("flatpak", "kill", run["app"]["flatpak"], timeout=8)
+                break
+            await asyncio.sleep(2)
         if self.running is not run:
             return
         name, quick = run["app"]["name"], not run["seen"]
         self.running, self.opening = None, None
+        if quick:
+            self.failed = {"app": name, "at": time.time(), "lines": system.last_lines(self.cache_dir / "app.log")}
         await self.go_home()
         if quick:
-            await self.toast(f"{name} closed before it could open. Try again.")
+            await self.toast(f"{name} closed before it could open. The reason is under System details in Settings.")
 
     async def show_app(self) -> None:
         self.saver = False
@@ -440,6 +453,13 @@ class Core:
     async def go_home(self) -> None:
         if self.front == APP:
             await system.run("playerctl", "--all-players", "pause", timeout=3)
+            # YouTube's app doesn't hear that request, so ask its page as well.
+            page = (self.running or {}).get("page")
+            if page:
+                try:
+                    await asyncio.wait_for(page.pause(), 4)
+                except APP_ERRORS:
+                    pass
         self.front = HOME
         self.fps_seen = []
         await self.sway.run(f"workspace {HOME}")

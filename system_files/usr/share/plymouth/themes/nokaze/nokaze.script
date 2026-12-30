@@ -1,5 +1,11 @@
 # Nokaze boot screen: the logo fades in on black with a thin progress line below.
 # The home screen opens on the same picture, so start-up looks like one step.
+#
+# The line while starting: Plymouth guesses progress from how long the last
+# start took, and on many PCs that guess stays near zero. So the line keeps its
+# own time. It closes a small part of the remaining distance on every frame:
+# quick at first, slower later, and never finished before the PC is. It stops
+# at nine tenths. The home screen draws the same line and takes it to the end.
 
 Window.SetBackgroundTopColor(0, 0, 0);
 Window.SetBackgroundBottomColor(0, 0, 0);
@@ -38,8 +44,14 @@ fun layout() {
 }
 
 ticks = 0;
-progress = 0;
+progress = 0;       # what Plymouth reports, 0 to 1
+clock = 0;          # the line's own time, 0 to FULL
 drawn = 0;
+FULL = 0.9;         # where the home screen takes over
+PACE = 250;         # frames to cover about two thirds of what is left: 5 seconds
+mode = Plymouth.GetMode();
+timed = (mode == "boot");
+bar.shown = (mode == "boot" || mode == "updates" || mode == "system-upgrade" || mode == "firmware-upgrade");
 
 layout();
 
@@ -49,10 +61,17 @@ fun refresh() {
     seen = ticks / 30;
     if (seen > 1) seen = 1;
     logo.sprite.SetOpacity(seen);
-    if (ticks > 60) bar.track.SetOpacity(0.16);
+    if (!bar.shown || ticks <= 60) return;     # switching off has nothing to count
+    bar.track.SetOpacity(0.16);
 
-    width = Math.Int(bar.width * progress);
-    if (ticks > 60 && width > drawn) {
+    goal = progress;
+    if (timed) {
+        global.clock += (FULL - clock) / PACE;
+        goal = progress * FULL;
+        if (clock > goal) goal = clock;
+    }
+    width = Math.Int(bar.width * goal);
+    if (width > drawn) {
         # Ease towards the real figure so the line never jumps.
         step = Math.Int((width - drawn) / 12);
         if (step < 1) step = 1;

@@ -89,7 +89,7 @@ const home = {
   /* Installed apps, then the store. Kids don't get the store. */
   get tiles() { return st.admin ? [...st.apps, STORE] : st.apps; },
   get tops() {
-    const t = [{t: st.profile?.name || 'Choose profile', go: () => { st.profiles.length > 1 ? quiet(go('leave_profile')) : push(settings()); }}];
+    const t = [{t: st.profile?.name || 'Choose profile', go: () => push(new Profiles())}];
     t.push({t: 'Settings', go: () => push(settings())});
     return t;
   },
@@ -312,6 +312,38 @@ class People {
       home.i = 0; home.row = 1;
       quiet(locked ? withPin(`PIN for ${p.name}`, pin => ask('choose_profile', {id: p.id, pin})) : go('choose_profile', {id: p.id}));
       return;
+    }
+    draw();
+  }
+}
+
+/* Profiles: opened by the name at the top of the home screen. Switch here; a parent can also add one. */
+class Profiles {
+  constructor() { this.i = Math.max(0, st.profiles.findIndex(p => p.id === st.profile?.id)); this.row = 0; }
+  get items() { return [...st.profiles, ...(st.admin && st.profiles.length < 6 ? [{add: true}] : [])]; }
+  draw() {
+    const items = this.items;
+    this.i = Math.min(this.i, items.length - 1);
+    return el('section', {class: 'center'}, el('h1', {}, 'Profiles'),
+      el('div', {class: 'people'}, items.map((p, n) => el('button', {class: 'person' + (p.add ? ' add' : '') + (this.row === 0 && n === this.i ? ' on' : ''), style: {'--c': p.color || '#fff'},
+        onclick: () => { this.row = 0; this.i = n; this.key('ok'); }}, p.add ? 'New' : p.name, el('small', {}, p.add ? 'Add a profile' : p.id === st.profile?.id ? 'Watching now' : p.kid ? 'Kids' : '\u00a0')))),
+      st.admin && el('button', {class: 'more' + (this.row === 1 ? ' on' : ''), onclick: () => { this.row = 1; this.key('ok'); }}, 'Kids’ profiles, PIN and parental controls'));
+  }
+  key(k) {
+    if (k === 'back') return pop();
+    if (k === 'down' && st.admin) this.row = 1;
+    if (k === 'up') this.row = 0;
+    if (k === 'left' && this.row === 0) this.i = Math.max(0, this.i - 1);
+    if (k === 'right' && this.row === 0) this.i = Math.min(this.items.length - 1, this.i + 1);
+    if (k === 'ok') {
+      if (this.row === 1) return push(profilesPage());
+      const p = this.items[this.i];
+      if (p.add) return askName('Name', '', name => ask('save_profile', {name}));
+      if (p.id === st.profile?.id) return pop();
+      // Leaving a kids' profile for a grown-up's needs the parent PIN.
+      const locked = !p.kid && st.has_pin && st.profile?.kid;
+      const done = () => { home.i = 0; home.row = 1; closeAll(); };
+      return quiet((locked ? withPin(`PIN for ${p.name}`, pin => ask('choose_profile', {id: p.id, pin})) : go('choose_profile', {id: p.id})).then(done));
     }
     draw();
   }
@@ -647,14 +679,19 @@ function appMenu(id) {
   }));
 }
 
+/* "1.0.55". Versions from before numbering are named by their date, such as 2026.12.30. */
+const versionOf = v => v.version || (v.date ? day(v.date) : 'Unknown');
+const day = d => { const t = new Date(d + 'T12:00:00'); return isNaN(t) ? d : t.toLocaleDateString(undefined, {day: 'numeric', month: 'long', year: 'numeric'}); };
+
 function systemPage() {
   let busy = false, zones = null;
   return new List('Updates and time zone', () => [
-    {label: 'Installed version', value: st.os.supported ? st.os.current.version || st.os.current.date : 'Unknown'},
-    st.os.waiting ? {label: 'Restart to finish updating', note: st.settings.auto_update ? 'Or leave it. It installs tonight if nobody is using the TV.' : 'Your apps and sign-ins stay as they are.', act: () => go('power', {how: 'restart'})}
-      : {label: busy ? 'Checking. You can keep using Nokaze TV.' : 'Check for updates', off: busy, note: 'Nokaze TV also checks by itself every night.', act: async () => { busy = true; draw(); try { const r = await go('check_updates'); toast(r.waiting ? 'Update ready. Restart to finish.' : 'Nokaze TV is up to date.'); } finally { busy = false; draw(); } }},
+    {label: 'Installed version', value: st.os.supported ? versionOf(st.os.current) : 'Unknown',
+      note: st.os.supported && st.os.current.date ? `Built on ${day(st.os.current.date)}.` : undefined},
+    st.os.waiting ? {label: 'Restart to finish updating', value: versionOf(st.os.waiting), note: st.settings.auto_update ? 'Or leave it. It installs tonight if nobody is using the TV.' : 'Your apps and sign-ins stay as they are.', act: () => go('power', {how: 'restart'})}
+      : {label: busy ? 'Checking. You can keep using Nokaze TV.' : 'Check for updates', off: busy, note: 'Nokaze TV also checks by itself every night.', act: async () => { busy = true; draw(); try { const r = await go('check_updates'); toast(r.waiting ? `Version ${versionOf(st.os.waiting || {})} is ready. Restart to finish.` : 'Nokaze TV is up to date.'); } finally { busy = false; draw(); } }},
     {label: 'Install updates', value: st.settings.auto_update ? 'At night' : 'When I restart', note: st.settings.auto_update ? 'Restarts between 3 and 6 in the morning, never during a game or a film.' : 'Updates still download by themselves.', act: () => set('auto_update', !st.settings.auto_update)},
-    st.os.previous && {label: 'Go back to the previous version', value: st.os.previous.date, act: () => confirm('Go back a version?', 'Nokaze TV restarts on the earlier version and skips the one you have now. Your apps and sign-ins stay.', 'Go back', () => go('roll_back'))},
+    st.os.previous && {label: 'Go back to the previous version', value: versionOf(st.os.previous), act: () => confirm('Go back a version?', 'Nokaze TV restarts on the earlier version and skips the one you have now. Your apps and sign-ins stay.', 'Go back', () => go('roll_back'))},
     {label: 'Time zone', gap: true, act: async () => {
       zones = zones || await go('time_zones');
       const areas = [...new Set(zones.map(z => z.split('/')[0]))];
@@ -741,7 +778,7 @@ function onState(s) {
   else if (!s.hdr_trial && asking) { asking.gone(); stack.splice(stack.indexOf(asking), 1); }
   showSaver(s.saver);
   draw();
-  if (first) { document.title = s.product.name; setTimeout(() => $('#splash').classList.add('done'), 1500); }
+  if (first) { document.title = s.product.name; $('#splash').classList.add('ready'); setTimeout(() => $('#splash').classList.add('done'), 1500); }
 }
 
 /* A keyboard or air mouse plugged into the PC */

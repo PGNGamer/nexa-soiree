@@ -1017,3 +1017,105 @@ def test_settings_show_the_shape_and_can_switch_it(tmp_path, monkeypatch):
     go(pick())
     assert "mode 1920x1200" in ran and core.screen_info["shape"] == "16:10"
     assert core.store.settings["screen_mode"] == wide
+
+
+def test_versions_are_numbered():
+    """1.0.55: two numbers chosen by hand, then the number of the build."""
+    import re
+    root = Path(__file__).parent.parent
+    assert re.fullmatch(r"\d+\.\d+\n", (root / "VERSION").read_text())
+    build = (root / ".github/workflows/build.yml").read_text()
+    assert 'VERSION=$(tr -d \'[:space:]\' < VERSION).$GITHUB_RUN_NUMBER' in build
+    assert 'org.opencontainers.image.version=$VERSION' in build and '${IMAGE%:*}:$VERSION' in build
+    img = lambda v: {"image": {"version": v, "timestamp": "2026-12-30T17:00:00Z", "imageDigest": "sha256:" + v}}
+    out = system.read_bootc(json.dumps({"status": {"booted": img("1.0.55"), "staged": img("1.0.56"), "rollback": img("2026.12.30")}}))
+    assert (out["current"]["version"], out["waiting"]["version"], out["previous"]["version"]) == ("1.0.55", "1.0.56", "2026.12.30")
+
+
+def test_logos_saved_by_an_older_version_are_fetched_again(tmp_path):
+    from nokaze_tv import icons
+    box = icons.Icons(tmp_path)
+    app = {"id": "netflix", "name": "Netflix", "url": "https://www.netflix.com/browse"}
+    (tmp_path / "netflix.json").write_text(json.dumps({"fills": False, "at": __import__("time").time()}))
+    assert not box.fresh(app)                                # saved before logos recorded where they came from
+    (tmp_path / "netflix.json").write_text(json.dumps({"fills": False, "at": __import__("time").time(), "from": None}))
+    assert box.fresh(app)
+
+
+def test_going_home_pauses_the_apps_own_video(tmp_path, monkeypatch):
+    """YouTube's app doesn't hear the usual pause request, so its page is asked too."""
+    core, ran = make_core(tmp_path, monkeypatch)
+    paused = []
+
+    class Page:
+        async def pause(self):
+            paused.append(True)
+            return 1
+    core.running, core.front = {"app": core.app("youtube"), "page": Page()}, "app"
+    go(core.go_home())
+    assert paused == [True] and "playerctl --all-players pause" in ran and core.front == "home"
+    go(core.go_home())
+    assert paused == [True]                                  # already home: nothing to pause
+
+    class Gone:
+        async def pause(self):
+            raise ConnectionError("page closed")
+    core.running, core.front = {"app": core.app("youtube"), "page": Gone()}, "app"
+    go(core.go_home())
+    assert core.front == "home"                              # a closed app can't stop Home
+
+
+class Starter:
+    """Stands in for the program that starts an app."""
+    pid = 1
+
+    async def wait(self):
+        return 0
+
+
+def test_an_app_whose_starter_hands_over_stays_open(tmp_path, monkeypatch):
+    """Spotify and Steam start a second program and let the first one end."""
+    from nokaze_tv import core as c
+    core, ran = make_core(tmp_path, monkeypatch)
+    listed = iter([True, True, False])
+
+    async def app_running(name):
+        return next(listed, False)
+    monkeypatch.setattr(c.system, "app_running", app_running)
+    looks = []
+
+    async def windows():
+        looks.append(core.running is not None)
+        return [{"id": 1, "pid": 5, "title": "Spotify"}]
+    core.app_windows = windows
+    said = []
+
+    async def toast(text):
+        said.append(text)
+    core.toast = toast
+    run = {"app": core.app("spotify"), "proc": Starter(), "seen": True, "page": None}
+    core.running, core.front = run, "app"
+    go(core.watch(run))
+    assert core.running is None and core.front == "home" and said == []     # closed only when the app itself went
+
+
+def test_an_app_that_never_opens_says_why(tmp_path, monkeypatch):
+    from nokaze_tv import core as c, hardware
+    core, ran = make_core(tmp_path, monkeypatch)
+    core.cache_dir.mkdir(parents=True, exist_ok=True)
+    (core.cache_dir / "app.log").write_bytes(b"starting\n\n\x1b[31merror:\x1b[0m   no   display\n" + b"x" * 400 + b"\n")
+    said = []
+
+    async def toast(text):
+        said.append(text)
+    core.toast = toast
+    run = {"app": core.app("spotify"), "proc": Starter(), "seen": False, "page": None}
+    core.running, core.front = run, "app"
+    go(core.watch(run))
+    assert "closed before it could open" in said[0] and core.running is None
+    assert core.failed["app"] == "Spotify" and core.failed["lines"][:2] == ["starting", "error: no display"]
+    assert len(core.failed["lines"][2]) == 200                # long lines are cut for the screen
+    rows = hardware.Specs._playing(None, core)["rows"]
+    assert {"label": "Didn't open", "value": "Spotify, just now"} in rows
+    assert {"label": "It said (2)", "value": "error: no display"} in rows
+    assert c.system.last_lines(tmp_path / "missing") == []

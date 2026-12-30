@@ -1,7 +1,8 @@
 """Talks to an open web app through Chrome's own control port (this PC only).
 
-Used for five things: reading the video's frame rate, going back a page, typing
-text from your phone, keeping a kid's app on its own site, and TV mode.
+Used for six things: reading the video's frame rate, going back a page, typing
+text from your phone, keeping a kid's app on its own site, TV mode, and pausing
+the video when you go to the home screen.
 """
 from __future__ import annotations
 
@@ -43,6 +44,8 @@ SAMPLER = r"""
 """
 
 IN_FULLSCREEN = "!!document.fullscreenElement"
+
+PAUSE = "[...document.querySelectorAll('video, audio')].filter(m => !m.paused).map(m => m.pause()).length"
 
 LEAVE_FULLSCREEN = r"""
 (() => { if (document.fullscreenElement) { document.exitFullscreen(); return true } return false })()
@@ -99,6 +102,17 @@ class Page:
             if info and info.get("playing") and (info.get("height") or 0) >= (best.get("height") or 0):
                 best = info
         return best
+
+    async def pause(self) -> int:
+        """Pause whatever is playing, in the page and in players inside it."""
+        stopped = 0
+        for t in await self.targets():
+            if t["type"] in ("page", "iframe"):
+                try:
+                    stopped += await self.evaluate(t, PAUSE) or 0
+                except (aiohttp.ClientError, ConnectionError, asyncio.TimeoutError, KeyError):
+                    continue
+        return stopped
 
     async def full_screen(self) -> bool:
         """Whether the page, or a player inside it, fills the screen."""

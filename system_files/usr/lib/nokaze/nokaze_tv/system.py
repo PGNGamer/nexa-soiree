@@ -8,6 +8,7 @@ import os
 import pty
 import re
 import shutil
+from pathlib import Path
 
 import aiohttp
 
@@ -302,6 +303,23 @@ async def install_app(app_id: str, on_progress) -> bool:
     if proc.returncode:
         log.warning("Installing %s failed: %s", app_id, re.sub(r"\x1b\[[0-9;?]*[A-Za-z]", "", tail)[-300:])
     return proc.returncode == 0
+
+
+async def app_running(app_id: str) -> bool:
+    """Whether any program of this app is still going."""
+    code, out = await run("flatpak", "ps", "--columns=application", timeout=8)
+    return code == 0 and app_id in out.split()
+
+
+def last_lines(file, count: int = 14, width: int = 200) -> list[str]:
+    """The end of an app's own messages, tidied up for the screen."""
+    try:
+        text = Path(file).read_bytes()[-20000:].decode(errors="replace")
+    except OSError:
+        return []
+    text = re.sub(r"\x1b\[[0-9;?]*[A-Za-z]", "", text)
+    lines = [" ".join(l.split())[:width] for l in text.splitlines()]
+    return [l for l in lines if l][-count:]
 
 
 async def remove_app(app_id: str) -> bool:

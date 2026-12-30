@@ -376,11 +376,16 @@ class Specs:
 
     def _playing(self, core) -> dict:
         run, v = core.running, core.video
+        failed, why = getattr(core, "failed", None), []
+        if failed:      # an app that closed before its window came, and what it said last
+            ago = int((time.time() - failed["at"]) // 60)
+            why = [row("Didn't open", f"{failed['app']}, {ago} min ago" if ago else f"{failed['app']}, just now"),
+                   *[row(f"It said ({n})", line) for n, line in enumerate(failed["lines"] or ["Nothing"], 1)]]
         if not run:
-            return section("App in use", row("App", "None"))
+            return section("App in use", row("App", "None"), *why)
         return section("App in use", row("App", run["app"]["name"]), row("Type", run["app"]["kind"]), row("Open for", f"{int((time.monotonic() - run['started']) // 60)} min"),
             row("Video", f"{v['height']}p at {v['fps']:.3f} frames a second" if v.get("playing") and v.get("fps") else "Nothing playing"),
-            row("Package", run["app"].get("flatpak")), row("Process", str(run["proc"].pid)))
+            row("Package", run["app"].get("flatpak")), row("Process", str(run["proc"].pid)), *why)
 
     def _software(self, f) -> dict:
         p = f["packages"]

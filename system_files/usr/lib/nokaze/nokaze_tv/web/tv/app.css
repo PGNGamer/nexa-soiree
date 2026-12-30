@@ -82,6 +82,10 @@ button{all:unset;cursor:inherit}
 .person{font-size:4.4rem;font-weight:330;color:var(--soft);letter-spacing:-.02em;padding-bottom:1rem;border-bottom:.5rem solid transparent}
 .person small{display:block;font-size:1.45rem;letter-spacing:0;font-weight:400;color:var(--quiet)}
 .person.on{font-weight:680;color:#fff;border-color:var(--c)}
+.person.add{color:var(--quiet)}
+.person.add.on{color:#fff}
+.center .more{align-self:flex-start;margin:4.2rem 0 0 -1.4rem;padding:.72rem 1.4rem;font-size:1.75rem;color:var(--soft)}
+.center .more.on{background:var(--accent);color:#000;font-weight:600}
 .dots{display:flex;gap:1.6rem;margin:2.6rem 0}
 .dots b{width:1.7rem;height:1.7rem;border:.2rem solid var(--soft);border-radius:50%}
 .dots b.f{background:#fff;border-color:#fff}
@@ -138,7 +142,12 @@ button{all:unset;cursor:inherit}
 
 /* Same picture as the boot screen, so start-up looks like one step */
 #splash{position:absolute;inset:0;background:#000;display:grid;place-items:center;transition:opacity .9s linear}
-#splash img{height:20vh}
+#splash img{height:20vh;display:block}
+/* The boot screen's progress line, in the same place. It arrives nine tenths full and ends here. */
+#splash .boot{position:relative}
+#splash .bootline{position:absolute;left:0;right:0;top:30vh;height:max(2px,calc(100vh / 360));background:rgba(255,255,255,.16)}
+#splash .bootline b{display:block;height:100%;width:90%;background:#009bd8;transition:width .9s cubic-bezier(.2,.7,.2,1)}
+#splash.ready .bootline b{width:100%}
 #splash.done{opacity:0;pointer-events:none}
 .mark{height:2.1rem;align-self:center;margin-right:-.4rem}
 .big-mark{position:absolute;left:0;right:58rem;top:0;bottom:0;display:grid;place-items:center}

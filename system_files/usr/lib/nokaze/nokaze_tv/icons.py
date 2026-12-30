@@ -95,8 +95,8 @@ class Icons:
             at = meta["at"]
         except (OSError, ValueError, KeyError):
             return False
-        if app.get("logo") and meta.get("from") != app["logo"]:
-            return False                    # saved before this app had a logo page
+        if meta.get("from", "") != app.get("logo"):
+            return False                    # saved by an older version, or before this app had a logo page
         return time.time() - at < KEEP_DAYS * 86400
 
     def save(self, app_id: str, raw: bytes, origin: str | None = None, soon: bool = False) -> bool:

@@ -55,10 +55,13 @@ jobs:
           # until they have started properly in a virtual PC.
           echo "IMAGE=ghcr.io/$owner/nexa-soiree$suffix:latest" >> "$GITHUB_ENV"
           echo "WAITING=ghcr.io/$owner/nexa-soiree$suffix:testing" >> "$GITHUB_ENV"
+          # The version: the two numbers in the VERSION file, then the number of
+          # this build. 1.0.55 comes after 1.0.54, and no two builds share one.
+          echo "VERSION=$(tr -d '[:space:]' < VERSION).$GITHUB_RUN_NUMBER" >> "$GITHUB_ENV"
       - name: Build the operating system
         run: |
           sudo podman build --pull=newer --build-arg GPU=${{ matrix.gpu }} \
-            --label "org.opencontainers.image.version=$(date -u +%Y.%m.%d)" \
+            --label "org.opencontainers.image.version=$VERSION" \
             --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" \
             -t "$IMAGE" .
       - name: See if anything changed
@@ -128,6 +131,9 @@ jobs:
         run: |
           sudo skopeo copy --preserve-digests "docker://${WAITING%:*}@$(cat digest)" "docker://$IMAGE"
           echo "RELEASED $(cat digest)"
+          # Keep every version under its own number too, so one can be found again.
+          sudo skopeo copy --preserve-digests "docker://${WAITING%:*}@$(cat digest)" "docker://${IMAGE%:*}:$VERSION" \
+            && echo "VERSION $VERSION" || echo "The version tag $VERSION could not be added."
       - name: Make the USB installer
         if: inputs.installer
         run: |

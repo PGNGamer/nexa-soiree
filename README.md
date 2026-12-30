@@ -90,6 +90,8 @@ also needs an adapter that carries it, such as a Pulse-Eight USB-CEC adapter.
   **Settings > Picture > Picture shape**. Only shapes the screen itself offers are
   listed. On a 16:9 TV a 16:10 picture is stretched or gets black bars; the TV
   decides which.
+- If an app closes before its window appears, turn on Developer mode and open
+  **Settings > System details > App in use**. It shows what the app said last.
 - Crunchyroll has no TV version a PC may open, so its website runs in TV mode:
   enlarged to read from the couch, with a clear outline on the item the remote is
   on, and an episode opens full screen. Back leaves full screen. Not yet tried on
@@ -116,6 +118,11 @@ Run the tests with `python3 -m pytest tests`.
 
 ## Updates
 
+- **Versions** are numbered, such as 1.0.55. The first two numbers are in the `VERSION`
+  file; change them when you want a new 1.1 or 2.0. The last number is the build and
+  goes up by itself. **Settings > Updates and time zone** shows the installed version,
+  the one waiting, and the one you can go back to. Every released version also stays
+  in the registry under its number, such as `ghcr.io/pgngamer/nexa-soiree:1.0.55`.
 - **On GitHub:** a new version is built every night if Fedora or this project changed. It
   is started in a virtual PC, and only released if its home screen opens.
 - **On the TV:** the PC looks for a released version at about 4 in the morning and
