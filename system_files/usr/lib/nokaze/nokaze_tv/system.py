@@ -127,12 +127,23 @@ class Pairing:
         self.mac, self.seconds, self.pause = mac, seconds, pause
         self.asked = -100.0          # when "pair" was last sent
         self.paired = False
+        self.known = False           # paired some time ago; does it still answer?
         self.problem = ""
 
     def read(self, line: str, now: float) -> list[str]:
         """One line of bluetoothctl's output in, the commands to type back out."""
         line = self.COLORS.sub("", line)
-        if "Pairing successful" in line or "AlreadyExists" in line or f"{self.mac} Paired: yes" in line:
+        if "AlreadyExists" in line and not self.paired and not self.known:
+            self.known = True
+            return [f"trust {self.mac}", f"connect {self.mac}"]
+        if self.known and "Connection successful" in line:
+            self.known, self.paired = False, True
+            return []
+        if self.known and "Failed to connect" in line:
+            # The remote has forgotten this PC (new batteries, or paired with a TV since).
+            self.known, self.asked = False, now - self.pause
+            return [f"remove {self.mac}"]
+        if "Pairing successful" in line or f"{self.mac} Paired: yes" in line:
             first, self.paired = not self.paired, True
             return [f"trust {self.mac}", f"connect {self.mac}"] if first else []
         if "Failed to pair" in line or "not available" in line:
@@ -140,7 +151,8 @@ class Pairing:
             self.asked = now - self.pause + min(0.5, self.pause / 2)     # try again at the next sign of it
             return []
         if self.mac in line and any(sign in line for sign in self.HEARD) and now - self.asked >= self.pause \
-                and not self.paired and not line.lstrip().startswith(("pair", "trust", "connect")):
+                and not self.paired and not self.known \
+                and not line.lstrip().startswith(("pair", "trust", "connect", "remove")):
             self.asked = now
             return [f"pair {self.mac}"]
         return []

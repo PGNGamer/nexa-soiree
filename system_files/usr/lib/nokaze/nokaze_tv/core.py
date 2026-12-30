@@ -728,6 +728,8 @@ class Core:
     async def run_loops(self) -> None:
         await self.home_screen_mode(force=True)
         self.sink = sink.make_sink(self.sway)
+        # A paired remote or controller can only come back if Bluetooth is switched on
+        self.spawn(system.run("bluetoothctl", "power", "on", timeout=10))
         self.installed = await system.installed_apps()
         self.net = await system.network()
         await self.listen_buttons()

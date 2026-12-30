@@ -730,3 +730,19 @@ def test_start_keeps_the_screens_own_mode(tmp_path, monkeypatch):
     core.store.settings["screen_mode"] = {"width": 3840, "height": 2160, "refresh": 120000}
     go(core.home_screen_mode())
     assert sets == [60000, 120000] and core.ceiling() == 120000
+
+
+def test_a_remote_that_forgot_the_pc_is_paired_afresh():
+    from nokaze_tv.system import Pairing
+    p = Pairing(MAC)
+    p.asked = 0.0
+    assert p.read("Failed to pair: org.bluez.Error.AlreadyExists", 1.0) == [f"trust {MAC}", f"connect {MAC}"]
+    assert p.read(f"[CHG] Device {MAC} RSSI: 0xffffffc0 (-64)", 6.0) == []        # still waiting on connect
+    assert p.read("Failed to connect: org.bluez.Error.Failed le-connection-abort-by-local", 9.0) == [f"remove {MAC}"]
+    assert not p.paired
+    assert p.read(f"[NEW] Device {MAC} Hisense", 10.0) == [f"pair {MAC}"]
+    assert p.read("Pairing successful", 12.0) == [f"trust {MAC}", f"connect {MAC}"] and p.paired
+    # one that still remembers the PC only needs connecting
+    p = Pairing(MAC)
+    p.read("Failed to pair: org.bluez.Error.AlreadyExists", 1.0)
+    assert p.read("Connection successful", 3.0) == [] and p.paired
