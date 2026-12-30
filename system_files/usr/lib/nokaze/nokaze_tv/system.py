@@ -195,7 +195,11 @@ class Pairing:
                     line = await asyncio.wait_for(lines.get(), 1)
                 except asyncio.TimeoutError:
                     continue
+                plain = self.COLORS.sub("", line).strip()
+                if self.mac in plain or any(w in plain for w in ("pair", "Pair", "onnect", "Failed", "gent")):
+                    log.info("bt: %s", plain[-150:])        # kept in the log, to work out a failed pairing
                 for command in self.read(line, loop.time()):
+                    log.info("bt: typed %s", command)
                     type_in(command)
                 if self.paired and done_at is None:
                     done_at = loop.time() + 6       # time for trust and connect to go through
@@ -210,9 +214,11 @@ class Pairing:
                 proc.kill()
             await proc.wait()
             os.close(ours)
-        if not self.paired:
-            log.info("Pairing %s did not finish. Last problem: %s", self.mac, self.problem or "it was never heard")
-        return self.paired
+        # Believe the Bluetooth system's own record, not the messages along the way
+        _, info = await run("bluetoothctl", "info", self.mac, timeout=8)
+        state = " ".join(re.findall(r"(?:Paired|Bonded|Connected): \w+", info))
+        log.info("bt: %s ended as: %s. Last problem: %s", self.mac, state or "unknown", self.problem or "none")
+        return self.paired and "Paired: yes" in info
 
 
 # Apps ----------------------------------------------------------------------

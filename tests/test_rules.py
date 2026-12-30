@@ -579,6 +579,7 @@ def test_pairing_through_a_pretend_bluetooth_tool(tmp_path, monkeypatch):
     from nokaze_tv import system
     tool = tmp_path / "bluetoothctl"
     tool.write_text(f"""#!/bin/bash
+if [ "$1" = info ]; then echo "Paired: yes"; echo "Connected: yes"; exit 0; fi
 [ $# -gt 0 ] && exit 0
 echo "Agent registered"
 tries=0
