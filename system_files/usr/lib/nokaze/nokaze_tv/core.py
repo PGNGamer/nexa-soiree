@@ -66,7 +66,8 @@ class Core:
         self.icons = Icons(self.cache_dir / "icons", allow_http=bool(config.get("test")))
         self.pairing = phone.Pairing(self.store)
         self.pin_throttle = Throttle(5, 60)
-        self.controls = Controls(self.action, self.pointer, self.scroll, self.mode)
+        self.controls = Controls(self.action, self.pointer, self.scroll, self.mode,
+                                 lambda: self.store.data.get("buttons", {}))
         # How to start each kind of app. Tests replace these.
         self.web_command = config.get("web_command", ["flatpak", "run", CHROME])
         self.web_data = Path(config.get("web_data", Path.home() / f".var/app/{CHROME}/nokaze"))
@@ -262,6 +263,16 @@ class Core:
             return
         if name == "power":
             await self.op_power({"how": "sleep"})
+            return
+        if name.startswith("app:"):         # a remote's own YouTube or Netflix button
+            try:
+                await self.launch(name[4:])
+            except Refused as e:
+                await self.tell({"event": "toast", "text": str(e)})
+            return
+        if name == "captions":
+            if self.front == APP:
+                await self.sink.key("c")    # YouTube and many players switch subtitles with C
             return
         if self.front == HOME:
             await self.tell({"event": "key", "key": name})
@@ -1288,6 +1299,28 @@ class Core:
     async def op_pair_controller(self, a):
         if not await system.bluetooth_pair(str(a["mac"])):
             raise Refused("It didn't pair. Put it in pairing mode again, keep it close, then try again.")
+
+    BUTTON_ACTIONS = ("back", "home", "menu", "ok", "playpause", "rewind", "forward", "captions",
+                      "volume_up", "volume_down", "mute", "power", "none")
+
+    async def op_learn_button(self, a):
+        button = await self.controls.learn()
+        if not button:
+            raise Refused("No button press came through. Check that the remote is listed above, then try again.")
+        return {**button, "now": self.store.data.get("buttons", {}).get(button["id"])}
+
+    async def op_set_button(self, a):
+        button, action = str(a["id"]), a.get("action")
+        if not re.fullmatch(r"[sk][0-9a-f]{1,10}", button):
+            raise Refused("Unknown button.")
+        buttons = self.store.data.setdefault("buttons", {})
+        if action is None:
+            buttons.pop(button, None)           # back to what it did before
+        elif action in self.BUTTON_ACTIONS or (action.startswith("app:") and self.app(action[4:])):
+            buttons[button] = action
+        else:
+            raise Refused("That isn't something a button can do.")
+        self.store.save()
 
     async def op_phone_code(self, a):
         address = phone.lan_address()

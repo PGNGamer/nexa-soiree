@@ -12,7 +12,7 @@ KEYS = {
     "left": ("KEY_LEFT", "Left"), "right": ("KEY_RIGHT", "Right"),
     "ok": ("KEY_ENTER", "Return"), "back": ("KEY_ESC", "Escape"),
     "space": ("KEY_SPACE", "space"), "backspace": ("KEY_BACKSPACE", "BackSpace"),
-    "tab": ("KEY_TAB", "Tab"),
+    "tab": ("KEY_TAB", "Tab"), "c": ("KEY_C", "c"),
 }
 
 

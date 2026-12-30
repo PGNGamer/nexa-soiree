@@ -369,7 +369,8 @@ class Specs:
     def _controllers(self, core) -> dict:
         rows = [row({"remote": "TV remote", "gamepad": "Controller"}[c["kind"]], c["name"]) for c in core.controls.listing()]
         phones = len(core.phones)
-        return section("Remotes and controllers", *rows, row("Phones connected", str(phones)), row("Phones paired", str(len(core.store.data["remotes"]))),
+        return section("Remotes and controllers", *rows, row("Last remote button", core.controls.last_button and f"{core.controls.last_button['name']} ({core.controls.last_button['id']})"),
+            row("Phones connected", str(phones)), row("Phones paired", str(len(core.store.data["remotes"]))),
             row("TV remote link", ", ".join(p.name for p in Path("/dev").glob("cec*")) or "No HDMI-CEC adapter found"),
             row("Virtual keyboard", type(core.sink).__name__.replace("Sink", "")))
 

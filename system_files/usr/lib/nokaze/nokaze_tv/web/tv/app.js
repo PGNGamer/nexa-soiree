@@ -431,8 +431,23 @@ function controllersPage() {
       act: async () => { busy = true; draw(); try { found = await go('find_controllers'); } finally { busy = false; draw(); } }},
     ...(found || []).filter(f => !f.connected).map(f => ({label: f.name, value: 'Connect', act: async () => { toast(`Connecting to ${f.name}. Keep it in pairing mode: on a Hisense remote, hold Menu again each time the light stops.`); await go('pair_controller', {mac: f.mac}); toast(`${f.name} is paired.`); found = null; draw(); }})),
     found && !found.length && {label: 'Nothing found', off: true},
+    {label: 'Change what a remote button does', gap: true, note: 'For a button that does nothing or the wrong thing, such as Back, a YouTube button or CC.',
+      act: async () => { toast('Press that button on the remote now.'); const b = await go('learn_button'); push(buttonPage(b)); }},
     {label: 'Using your TV’s remote', gap: true, note: 'The TV needs HDMI-CEC switched on (Samsung calls it Anynet+), and the PC needs an adapter that carries it. Hold Back, or press it three times, to come home.', always: true},
   ]);
+}
+
+function buttonPage(b) {
+  const names = {back: 'Back', home: 'Home', menu: 'Menu', ok: 'OK', playpause: 'Play or pause', captions: 'Subtitles on or off',
+    rewind: 'Rewind', forward: 'Forward', volume_up: 'Volume up', volume_down: 'Volume down', mute: 'Mute', power: 'Sleep', none: 'Nothing'};
+  const set = (action, text) => async () => { await go('set_button', {id: b.id, action}); toast(text); pop(); };
+  const row = (action, label, gap) => ({label, gap, value: b.now === action ? 'Now' : undefined, act: set(action, `That button is now: ${label}.`)});
+  return new List('What should that button do?', () => [
+    ...['back', 'home', 'menu', 'playpause', 'captions'].map(a => row(a, names[a])),
+    ...st.apps.filter(a => a.id).map((a, n) => row(`app:${a.id}`, `Open ${a.name}`, !n)),
+    ...['ok', 'rewind', 'forward', 'volume_up', 'volume_down', 'mute', 'power', 'none'].map((a, n) => row(a, names[a], !n)),
+    {label: 'What it did before', gap: true, act: set(null, 'That button is back to normal.')},
+  ], 'Subtitles works in YouTube and in players that use the C key.');
 }
 
 function wifiPage() {

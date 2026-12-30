@@ -634,3 +634,68 @@ def test_steam_stays_in_big_picture(tmp_path, monkeypatch, titles, back):
     go(rounds())
     asked = [c for c in ran if "steam://open/bigpicture" in c]
     assert len(asked) == (1 if back else 0)         # and only once, not on every look
+
+
+def test_remote_buttons_can_be_given_a_job():
+    chosen = {}
+    c = controls.Controls(None, None, None, lambda: "home", lambda: chosen)
+    entry = {"skip": set()}
+    # a named button does its usual thing
+    assert c.remote_action(entry, 158, ["KEY_BACK"], True) == "back"
+    # a button Linux has no name for: nothing, until the owner picks
+    entry["scan"] = 0xc0077
+    assert c.remote_action(entry, 240, ["KEY_UNKNOWN"], True) is None
+    assert c.last_button == {"id": "sc0077", "name": "KEY_UNKNOWN"}
+    chosen["sc0077"] = "app:youtube"
+    entry["scan"] = 0xc0077
+    assert c.remote_action(entry, 240, ["KEY_UNKNOWN"], True) == "app:youtube"
+    # a second nameless button stays separate, and "none" switches a button off
+    entry["scan"] = 0xc0078
+    assert c.remote_action(entry, 240, ["KEY_UNKNOWN"], True) is None
+    chosen["k158"] = "none"
+    assert c.remote_action(entry, 158, ["KEY_BACK"], True) is None
+    assert controls.REMOTE_KEYS["KEY_SUBTITLE"] == "captions"
+    assert controls.classify(0x05, {"KEY_UNKNOWN"}, "Hisense") == "remote"
+    assert controls.classify(0x05, {"KEY_UNKNOWN"}, "Some Keyboard") is None
+
+
+def test_learning_a_button_takes_one_press():
+    c = controls.Controls(None, None, None, lambda: "home")
+    entry = {"skip": set()}
+
+    async def learn():
+        waiting = asyncio.create_task(c.learn(5))
+        await asyncio.sleep(0)
+        entry["scan"] = 0x70029
+        assert c.remote_action(entry, 1, ["KEY_ESC"], True) is None       # swallowed, press and release
+        assert c.remote_action(entry, 1, ["KEY_ESC"], False) is None
+        got = await waiting
+        assert c.remote_action(entry, 1, ["KEY_ESC"], True) == "back"     # and normal again
+        return got
+    assert go(learn()) == {"id": "s70029", "name": "KEY_ESC"}
+    assert go(controls.Controls(None, None, None, lambda: "home").learn(0.05)) is None
+
+
+def test_button_choices_are_saved_and_used(tmp_path, monkeypatch):
+    core, ran = make_core(tmp_path, monkeypatch)
+    go(core.op_set_button({"id": "sc0077", "action": "app:youtube"}))
+    go(core.op_set_button({"id": "k158", "action": "back"}))
+    assert core.controls.custom() == {"sc0077": "app:youtube", "k158": "back"}
+    go(core.op_set_button({"id": "k158", "action": None}))
+    assert core.controls.custom() == {"sc0077": "app:youtube"}
+    for bad in ({"id": "sc0077", "action": "rm -rf"}, {"id": "../x", "action": "back"}, {"id": "k1", "action": "app:nope"}):
+        with pytest.raises(Exception):
+            go(core.op_set_button(bad))
+
+    opened, keys = [], []
+
+    async def launch(app): opened.append(app)
+    async def awake(): return False
+    async def key(name): keys.append(name)
+    core.launch, core.touch = launch, awake
+    core.sink = type("Keys", (), {"key": staticmethod(key)})()
+    go(core.action("app:youtube"))
+    assert opened == ["youtube"]
+    core.front = "app"
+    go(core.action("captions"))
+    assert keys == ["c"]

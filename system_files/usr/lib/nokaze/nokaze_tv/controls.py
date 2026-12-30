@@ -38,6 +38,7 @@ REMOTE_KEYS = {
     "KEY_INFO": "menu", "KEY_CONFIG": "menu", "KEY_PROPS": "menu", "KEY_OPTION": "menu",
     "KEY_VOLUMEUP": "volume_up", "KEY_VOLUMEDOWN": "volume_down", "KEY_MUTE": "mute",
     "KEY_POWER": "power", "KEY_SLEEP": "power",
+    "KEY_SUBTITLE": "captions",
 }
 REPEATS = {"up", "down", "left", "right", "volume_up", "volume_down"}
 PAD_KEYS = {
@@ -132,15 +133,53 @@ def classify(bustype: int, key_names: set[str], name: str = "") -> str | None:
         typing = {"KEY_Q", "KEY_W", "KEY_E"} <= key_names
         if REMOTE_NAME.search(name) or not typing:
             return "remote"         # a real keyboard is left alone, so it can still type
+    if bustype == BUS_BLUETOOTH and key_names and REMOTE_NAME.search(name):
+        return "remote"             # a part of the remote with only its own special buttons
     return None
+
+
+def button_id(scan: int | None, code: int) -> str:
+    """A name for one physical button. The scan number tells apart buttons that
+    Linux has no name for, such as a remote's YouTube or Netflix button."""
+    return f"s{scan:x}" if scan else f"k{code}"
 
 
 class Controls:
     """Watches real devices, including ones plugged in or paired later."""
 
-    def __init__(self, on_action, on_pointer, on_scroll, mode):
+    def __init__(self, on_action, on_pointer, on_scroll, mode, custom=dict):
         self.on_action, self.on_pointer, self.on_scroll, self.mode = on_action, on_pointer, on_scroll, mode
+        self.custom = custom            # the owner's own choices: {button id: action}
         self.devices: dict[str, dict] = {}
+        self.learning: asyncio.Future | None = None
+        self.last_button: dict | None = None
+
+    async def learn(self, seconds: float = 15) -> dict | None:
+        """Wait for the next button press on any remote, and report which button it was."""
+        self.learning = asyncio.get_running_loop().create_future()
+        try:
+            return await asyncio.wait_for(self.learning, seconds)
+        except asyncio.TimeoutError:
+            return None
+        finally:
+            self.learning = None
+
+    def remote_action(self, entry, code: int, names, pressed: bool) -> str | None:
+        """What a remote's button does, after the owner's own choices."""
+        button = button_id(entry.pop("scan", None), code)
+        if pressed:
+            self.last_button = {"id": button, "name": names[0] if names else f"button {code}"}
+            if self.learning and not self.learning.done():
+                self.learning.set_result(self.last_button)
+                entry["skip"].add(code)
+                return None
+        elif code in entry["skip"]:
+            entry["skip"].discard(code)
+            return None
+        chosen = self.custom().get(button)
+        if chosen:
+            return None if chosen == "none" else chosen
+        return next((REMOTE_KEYS[n] for n in names if n in REMOTE_KEYS), None)
 
     def listing(self) -> list[dict]:
         return [{"name": d["dev"].name, "kind": d["kind"]} for d in self.devices.values()]
@@ -178,7 +217,7 @@ class Controls:
                 continue
             log.info("Found %s: %s", kind, dev.name)
             entry = {"dev": dev, "kind": kind, "buttons": Buttons(), "grabbed": False,
-                     "axes": {}, "stick": [0.0, 0.0, 0.0, 0.0], "game": False}
+                     "axes": {}, "stick": [0.0, 0.0, 0.0, 0.0], "game": False, "skip": set()}
             self.devices[path] = entry
             entry["tasks"] = [asyncio.create_task(self._read(path, entry)),
                               asyncio.create_task(self._pulse(path, entry))]
@@ -210,10 +249,15 @@ class Controls:
         try:
             async for ev in dev.async_read_loop():
                 game = self._update_grab(entry)
-                if ev.type == e.EV_KEY and ev.value in (0, 1):
+                if ev.type == e.EV_MSC and ev.code == e.MSC_SCAN:
+                    entry["scan"] = ev.value
+                elif ev.type == e.EV_KEY and ev.value in (0, 1):
                     names = e.BTN.get(ev.code) or e.KEY.get(ev.code) or ()
-                    names = [names] if isinstance(names, str) else names
-                    action = next((table[n] for n in names if n in table), None)
+                    names = [names] if isinstance(names, str) else list(names)
+                    if entry["kind"] == "remote":
+                        action = self.remote_action(entry, ev.code, names, bool(ev.value))
+                    else:
+                        action = next((table[n] for n in names if n in table), None)
                     if action:
                         await self._emit(buttons.press(action, game) if ev.value
                                          else buttons.release(action, game))
