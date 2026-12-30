@@ -22,7 +22,12 @@ grim -t jpeg -q 70 /tmp/home.jpg 2>/dev/null && echo "PICTURE pi-home $(base64 -
 if grep -q healthy /tmp/helper.log 2>/dev/null; then
     echo "HOME SCREEN: opened on ARM"
 else
-    echo "HOME SCREEN: did not open"; tail -30 /tmp/core.log; exit 1
+    echo "HOME SCREEN: did not open"
+    echo "--- window manager: $(pgrep -a -x sway || echo not running)"; tail -15 /tmp/sway.log
+    echo "--- Soirée"; grep -v crashpad /tmp/core.log | tail -15
+    echo "--- the browser by itself"; ls -ld /dev/shm
+    timeout 25 google-chrome-stable --no-sandbox --test-type --ozone-platform=wayland --user-data-dir=/tmp/browser-alone about:blank 2>&1 | grep -v "^$" | head -25
+    exit 1
 fi
 grep -v "^$" /tmp/core.log | grep -i -E "error|traceback|refused|not installed" | head -10
 exit 0

@@ -28,7 +28,7 @@ truncate -s +4G "$img"
 parted -s "$img" resizepart 2 100%
 loop=$(losetup -fP --show "$img")
 cleanup() {
-    for m in dev/pts dev proc sys boot/firmware ""; do mountpoint -q "$root/$m" && umount -l "$root/$m"; done
+    for m in tmp run dev/shm dev/pts dev proc sys boot/firmware ""; do mountpoint -q "$root/$m" && umount -l "$root/$m"; done
     losetup -d "$loop" 2>/dev/null || true
 }
 trap cleanup EXIT
@@ -62,6 +62,10 @@ echo "deb [arch=arm64 signed-by=/usr/share/keyrings/google-chrome.gpg] https://d
 
 # --- Set it up from the inside -------------------------------------------------------
 for m in dev dev/pts proc sys; do mount --bind "/$m" "$root/$m"; done
+# Memory-only folders, as on a running system. Chrome needs a shared-memory folder it can write to.
+mount -t tmpfs -o mode=1777 tmpfs "$root/dev/shm"
+mount -t tmpfs -o mode=755 tmpfs "$root/run"
+mount -t tmpfs -o mode=1777 tmpfs "$root/tmp"
 mv "$root/etc/resolv.conf" "$work/resolv.conf.kept" 2>/dev/null || true
 cp /etc/resolv.conf "$root/etc/resolv.conf"
 install -m755 "$here/pi/setup.sh" "$here/pi/test-home.sh" "$root/tmp/"
@@ -71,13 +75,13 @@ chroot "$root" /bin/bash /tmp/setup.sh
 result=0
 chroot --userspec=nokaze:nokaze "$root" /bin/bash /tmp/test-home.sh || result=1
 pkill -f "python3 -m nokaze_tv" || true; pkill -x sway || true; pkill -f google-chrome || true; sleep 2
-rm -rf "$root/tmp/"* "$root/home/nokaze/.config" "$root/home/nokaze/.cache" "$root/home/nokaze/.local" "$root/home/nokaze/.pki"
+rm -rf "$root/home/nokaze/.config" "$root/home/nokaze/.cache" "$root/home/nokaze/.local" "$root/home/nokaze/.pki"
 rm -f "$root/etc/resolv.conf"; [ -e "$work/resolv.conf.kept" ] || [ -L "$work/resolv.conf.kept" ] && mv "$work/resolv.conf.kept" "$root/etc/resolv.conf"
 [ "$result" = 0 ] || { echo "Not keeping an image whose home screen did not open."; exit 1; }
 
 # --- Finish --------------------------------------------------------------------------
 echo "IMAGE uses $(df -h --output=used "$root" | tail -1 | tr -d ' ') of $(df -h --output=size "$root" | tail -1 | tr -d ' ')"
-for m in dev/pts dev proc sys boot/firmware ""; do mountpoint -q "$root/$m" && umount "$root/$m"; done
+for m in tmp run dev/shm dev/pts dev proc sys boot/firmware ""; do mountpoint -q "$root/$m" && umount "$root/$m"; done
 e2fsck -fy "${loop}p2" > /dev/null 2>&1 || true
 cleanup; trap - EXIT
 mv "$img" "$out/soiree-pi5.img"
