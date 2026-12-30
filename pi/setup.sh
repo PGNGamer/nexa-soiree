@@ -22,9 +22,9 @@ apt-get install -yq --no-install-recommends -o Dpkg::Options::=--force-confold g
 google-chrome-stable --version
 
 # --- The TV's user --------------------------------------------------------------
-# Not number 1000: Raspberry Pi Imager gives that to the account you set up there.
+# A system account, so number 1000 stays free: Raspberry Pi Imager gives that to the account you set up there.
 for group in video input render audio; do getent group "$group" > /dev/null || groupadd -r "$group"; done
-id nokaze > /dev/null 2>&1 || useradd -u 990 -m -c TV -s /bin/bash -G video,input,render,audio nokaze
+id nokaze > /dev/null 2>&1 || useradd --system --create-home -c TV -s /bin/bash -G video,input,render,audio nokaze
 mkdir -p /var/lib/systemd/linger /var/lib/nokaze
 touch /var/lib/systemd/linger/nokaze            # its background services start with the box
 install -Dm644 /usr/lib/nokaze/nokaze_tv/web/fonts/hanken.woff2 /usr/share/fonts/nokaze/hanken.woff2
