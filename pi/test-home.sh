@@ -25,8 +25,19 @@ else
     echo "HOME SCREEN: did not open"
     echo "--- window manager: $(pgrep -a -x sway || echo not running)"; tail -15 /tmp/sway.log
     echo "--- Soirée"; grep -v crashpad /tmp/core.log | tail -15
-    echo "--- the browser by itself"; ls -ld /dev/shm
-    timeout 25 google-chrome-stable --no-sandbox --test-type --ozone-platform=wayland --user-data-dir=/tmp/browser-alone about:blank 2>&1 | grep -v "^$" | head -25
+    echo "--- machine: $(uname -r), page size $(getconf PAGESIZE), $(grep -m1 -i 'address sizes\|CPU part' /proc/cpuinfo | tr -s ' \t' ' ')"
+    try() {
+        echo "--- $*"
+        timeout 25 "$@" about:blank > /tmp/try.log 2>&1; code=$?
+        grep -v "^$" /tmp/try.log | tail -8 | cut -c1-220; echo "    ended with $code"
+    }
+    for browser in google-chrome-stable chromium; do
+        command -v $browser > /dev/null || { echo "--- $browser is not installed"; continue; }
+        flags="--no-sandbox --test-type --enable-logging=stderr --user-data-dir=/tmp/alone-$browser-$RANDOM"
+        try $browser $flags --ozone-platform=wayland
+        try $browser $flags --ozone-platform=wayland --disable-gpu
+        try $browser $flags --headless=new --dump-dom
+    done
     exit 1
 fi
 grep -v "^$" /tmp/core.log | grep -i -E "error|traceback|refused|not installed" | head -10

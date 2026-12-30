@@ -20,6 +20,9 @@ apt-get install -yq --no-install-recommends -o Dpkg::Options::=--force-confold \
 # Netflix and the other streaming sites need.
 apt-get install -yq --no-install-recommends -o Dpkg::Options::=--force-confold google-chrome-stable
 google-chrome-stable --version
+# Looking into which browser to use: Raspberry Pi's own Chromium is built for the Pi.
+apt-cache policy chromium libwidevinecdm0 | grep -E "^[a-z]|Candidate" | tr '\n' ' ' || true
+apt-get install -yq --no-install-recommends chromium libwidevinecdm0 || apt-get install -yq --no-install-recommends chromium || true
 
 # --- The TV's user --------------------------------------------------------------
 # A system account, so number 1000 stays free: Raspberry Pi Imager gives that to the account you set up there.

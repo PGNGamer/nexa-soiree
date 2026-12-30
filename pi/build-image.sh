@@ -74,6 +74,7 @@ chroot "$root" /bin/bash /tmp/setup.sh
 # --- Does the home screen open? ------------------------------------------------------
 result=0
 chroot --userspec=nokaze:nokaze "$root" /bin/bash /tmp/test-home.sh || result=1
+[ "$result" = 0 ] || { echo "--- what the computer's own log says"; dmesg 2>/dev/null | grep -i -E "chrome|chromium|segfault|trap|sigill" | tail -8 | cut -c1-220; }
 pkill -f "python3 -m nokaze_tv" || true; pkill -x sway || true; pkill -f google-chrome || true; sleep 2
 rm -rf "$root/home/nokaze/.config" "$root/home/nokaze/.cache" "$root/home/nokaze/.local" "$root/home/nokaze/.pki"
 rm -f "$root/etc/resolv.conf"; [ -e "$work/resolv.conf.kept" ] || [ -L "$work/resolv.conf.kept" ] && mv "$work/resolv.conf.kept" "$root/etc/resolv.conf"
