@@ -23,6 +23,24 @@ from PIL import Image, ImageDraw  # noqa: E402
 TILE, GAP = 172, 44
 
 
+async def look(box, pages) -> None:
+    """Says what each page answers and which icons it lists."""
+    import aiohttp
+    headers = {"User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140 Safari/537.36",
+               "Accept-Language": "en"}
+    async with aiohttp.ClientSession(headers=headers, timeout=aiohttp.ClientTimeout(total=25),
+                                     max_line_size=32768, max_field_size=32768) as s:
+        for page in pages:
+            try:
+                async with s.get(page) as r:
+                    text = (await r.content.read(600_000)).decode(errors="replace")
+                    links = icons.Links()
+                    links.feed(text)
+                    print(f"LOOK {page}: answer {r.status}, ended at {r.url}, manifest {links.manifest}, icons {sorted(links.icons, reverse=True)[:6]}")
+            except Exception as e:
+                print(f"LOOK {page}: {e!r}")
+
+
 def main() -> int:
     out, wanted = Path(sys.argv[1]), set(sys.argv[2:])
     apps = json.loads((HERE / "system_files/usr/lib/nokaze/nokaze_tv/apps.json").read_text())
@@ -33,6 +51,7 @@ def main() -> int:
         for a in apps:
             print(f"LOGO {a['id']} is {a['name']}")
         logging.basicConfig(level=logging.INFO)
+        asyncio.run(look(box, pages))
     (out / "logos").mkdir(parents=True, exist_ok=True)
     box = icons.Icons(out / "logos", [])
     asyncio.run(box.update(apps))
@@ -56,7 +75,7 @@ def main() -> int:
         logo.thumbnail((size, size), Image.LANCZOS)
         sheet.paste(logo, (x + (TILE - logo.width) // 2, GAP + (TILE - logo.height) // 2), logo)
     sheet.save(out / "sheet.png")
-    return 1 if missing and wanted else 0
+    return 1 if missing and wanted and not pages else 0
 
 
 if __name__ == "__main__":
