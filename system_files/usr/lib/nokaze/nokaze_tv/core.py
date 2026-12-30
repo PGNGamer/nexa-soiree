@@ -570,15 +570,13 @@ class Core:
         if not screen:
             self.screen_info = None
             return
-        seen, modes = set(), []
-        for m in sorted(screen.get("modes") or [], key=lambda m: (-m["width"] * m["height"], -m["refresh"])):
-            key = (m["width"], m["height"], m["refresh"])
-            if key not in seen and m["height"] >= 720:
-                seen.add(key)
-                modes.append(dict(zip(("width", "height", "refresh"), key)))
+        modes = refresh.listed(screen.get("modes") or [])
         now = screen.get("current_mode") or {}
         self.screen_info = {"name": f"{screen.get('make', '')} {screen.get('model', '')}".strip() or screen["name"],
-                            "mode": {k: now.get(k) for k in ("width", "height", "refresh")}, "modes": modes[:24],
+                            "mode": {k: now.get(k) for k in ("width", "height", "refresh")}, "modes": modes,
+                            "shape": refresh.shape(now["width"], now["height"]) if now.get("height") else None,
+                            "shapes": refresh.shapes(modes, now),
+                            "shape_of": {f"{m['width']}x{m['height']}": refresh.shape(m["width"], m["height"]) for m in modes},
                             "hdr": bool(screen.get("hdr")), "hdr_tv": self.tv_has_hdr(screen),
                             "chosen": self.store.settings.get("screen_mode")}
 

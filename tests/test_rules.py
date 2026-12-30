@@ -957,3 +957,63 @@ def test_tv_mode_in_a_real_browser(tmp_path):
     seen = go(scene())
     assert seen["plain"] == {"w": 1920, "dpr": 1} and seen["tv"] == {"w": 1280, "dpr": 1.5}
     assert seen["outline"] == (True, False, "solid a", False)
+
+
+@pytest.mark.parametrize("w,h,want", [
+    (3840, 2160, "16:9"), (1920, 1080, "16:9"), (1366, 768, "16:9"), (1920, 1200, "16:10"), (2560, 1600, "16:10"),
+    (1680, 1050, "16:10"), (1280, 800, "16:10"), (1024, 768, "4:3"), (1280, 1024, "5:4"), (3440, 1440, "21:9"),
+    (4096, 2160, "17:9"), (2160, 1440, "3:2"), (1280, 768, "1280x768")])
+def test_picture_shapes_have_names(w, h, want):
+    assert refresh.shape(w, h) == want
+
+
+def test_every_shape_the_screen_offers_is_listed():
+    """A TV's long list of 4K rates used to push its smaller sizes off the list."""
+    rates = (120000, 119880, 100000, 60000, 59940, 50000, 30000, 29970, 25000, 24000, 23976)
+    tv = modes(*rates) + modes(*rates, w=4096) + modes(120000, 60000, w=2560, h=1440) + modes(*rates, w=1920, h=1080) \
+        + modes(60000, w=1680, h=1050) + modes(60000, 75000, w=1280, h=800) + modes(60000, w=1024, h=768) + modes(60000, w=640, h=480)
+    shown = refresh.listed(tv)
+    sizes = list(dict.fromkeys((m["width"], m["height"]) for m in shown))
+    assert sizes == [(4096, 2160), (3840, 2160), (2560, 1440), (1920, 1080), (1680, 1050), (1280, 800), (1024, 768)]
+    assert [m["refresh"] for m in shown if m["width"] == 3840] == [120000, 100000, 60000, 50000, 30000]   # twins once
+
+    on = {"width": 3840, "height": 2160, "refresh": 60000}
+    found = {s["name"]: s["mode"] for s in refresh.shapes(shown, on)}
+    assert list(found) == ["16:9", "16:10", "4:3"]                       # the cinema-wide 4K isn't offered as a shape
+    assert found["16:9"] == on                                           # not the 120 Hz the cable may not carry
+    assert found["16:10"] == {"width": 1680, "height": 1050, "refresh": 60000}
+    slow = {s["name"]: s["mode"] for s in refresh.shapes(shown, {"width": 3840, "height": 2160, "refresh": 30000})}
+    assert slow["16:10"]["refresh"] == 60000 and slow["16:9"]["refresh"] == 30000   # nothing slower: its slowest
+
+    monitor = modes(60000, w=1920, h=1200) + modes(60000, w=1920, h=1080) + modes(60000, w=1600, h=1200)
+    found = {s["name"]: s["mode"] for s in refresh.shapes(refresh.listed(monitor), {"width": 1920, "height": 1080, "refresh": 60000})}
+    assert found["16:10"]["height"] == 1200 and found["16:9"]["height"] == 1080 and found["4:3"]["width"] == 1600
+
+
+def test_settings_show_the_shape_and_can_switch_it(tmp_path, monkeypatch):
+    core, ran = make_core(tmp_path, monkeypatch)
+    monitor = modes(60000, w=1920, h=1200) + modes(60000, w=1920, h=1080)
+    state = {"name": "HDMI-A-1", "make": "Acme", "model": "M16", "modes": monitor, "scale": 1,
+             "current_mode": {"width": 1920, "height": 1080, "refresh": 60000}}
+
+    async def screen():
+        return state
+
+    async def set_mode(name, mode):
+        ran.append(f"mode {mode['width']}x{mode['height']}")
+        state["current_mode"] = dict(mode)
+    core.sway.screen, core.sway.set_mode = screen, set_mode
+    core.session = {"admin": True}
+    monkeypatch.setattr(core, "need_admin", lambda: None)
+    go(core.home_screen_mode())
+    info = core.screen_info
+    assert info["shape"] == "16:9" and [s["name"] for s in info["shapes"]] == ["16:9", "16:10"]
+    assert info["shape_of"] == {"1920x1200": "16:10", "1920x1080": "16:9"}
+    wide = next(s["mode"] for s in info["shapes"] if s["name"] == "16:10")
+
+    async def pick():
+        await core.op_try_mode({"mode": wide})
+        await core.op_keep_mode({}) if hasattr(core, "op_keep_mode") else None
+    go(pick())
+    assert "mode 1920x1200" in ran and core.screen_info["shape"] == "16:10"
+    assert core.store.settings["screen_mode"] == wide

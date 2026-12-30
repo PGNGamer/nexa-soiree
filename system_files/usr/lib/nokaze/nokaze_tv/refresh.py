@@ -56,3 +56,49 @@ def best_mode(modes: list[dict]) -> dict | None:
 def ui_scale(mode: dict) -> float:
     """Keep the interface the same physical size on 1080p, 1440p and 4K."""
     return max(1.0, round(mode["height"] / 1080 * 4) / 4)
+
+
+# Picture shapes, widest first. A mode counts as a shape when it is within 3% of it.
+SHAPES = [("21:9", 21.5 / 9), ("17:9", 4096 / 2160), ("16:9", 16 / 9), ("16:10", 1.6), ("3:2", 1.5), ("4:3", 4 / 3), ("5:4", 1.25)]
+
+
+def shape(width: int, height: int) -> str:
+    """16:9, 16:10 and so on. The plain size for a shape with no common name."""
+    ratio = width / height
+    name, want = min(SHAPES, key=lambda s: abs(s[1] - ratio))
+    return name if abs(want - ratio) / want < 0.03 else f"{width}x{height}"
+
+
+def listed(modes: list[dict], per_size: int = 5, limit: int = 60) -> list[dict]:
+    """The modes to offer in Settings: every size the screen has, biggest first,
+    each with its fastest few rates. Twins such as 59.94 and 60 count once, so a
+    long list of 4K rates can't push the smaller sizes and other shapes out."""
+    sizes: dict[tuple, dict[int, int]] = {}
+    for m in modes:
+        if m["height"] < 720:
+            continue
+        rates = sizes.setdefault((m["width"], m["height"]), {})
+        whole = round(m["refresh"] / 1000)
+        rates[whole] = max(rates.get(whole, 0), m["refresh"])
+    out = []
+    for (w, h), rates in sorted(sizes.items(), key=lambda s: (-s[0][0] * s[0][1], -s[0][0])):
+        out += [{"width": w, "height": h, "refresh": r} for r in sorted(rates.values(), reverse=True)[:per_size]]
+    return out[:limit]
+
+
+def shapes(modes: list[dict], current: dict) -> list[dict]:
+    """One mode for each shape the screen offers: the sharpest, at the fastest
+    rate that is no faster than the one in use now, because a screen can list
+    rates that its cable can't carry."""
+    best: dict[str, dict] = {}
+    top = (current.get("refresh") or 0) * 1.001
+    for m in modes:
+        if m["width"] > 3840 or m["height"] > 2160:
+            continue
+        safe = m["refresh"] <= top
+        rank = (safe, m["width"] * m["height"], m["refresh"] if safe else -m["refresh"])
+        name = shape(m["width"], m["height"])
+        if name not in best or rank > best[name][0]:
+            best[name] = (rank, m)
+    order = [n for n, _ in SHAPES]
+    return [{"name": n, "mode": best[n][1]} for n in sorted(best, key=lambda n: order.index(n) if n in order else 99)]

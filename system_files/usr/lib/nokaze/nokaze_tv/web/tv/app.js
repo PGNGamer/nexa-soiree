@@ -339,7 +339,9 @@ class PhoneCode {
 const mins = m => m === 0 ? 'Never' : m === 60 ? '1 hour' : m === 120 ? '2 hours' : `${m} min`;
 const set = (k, value) => go('setting', {key: k, value});
 const netName = () => !st.net.online ? 'Not connected' : st.net.kind === 'ethernet' ? 'Wired' : st.net.name;
-const hz = m => `${m.height >= 2160 ? '4K' : m.height + 'p'}${m.width > 3840 ? ' wide' : ''}, ${(m.refresh / 1000).toFixed(2).replace(/\.?0+$/, '')} Hz`;
+const shapeOf = m => st.screen?.shape_of?.[`${m.width}x${m.height}`] || '16:9';
+/* "4K, 120 Hz" for a TV-shaped picture; the size and its shape for any other, such as "1920 × 1200 (16:10), 60 Hz". */
+const hz = m => `${['16:9', '17:9'].includes(shapeOf(m)) ? (m.height >= 2160 ? '4K' : m.height + 'p') + (m.width > 3840 ? ' wide' : '') : `${m.width} × ${m.height} (${shapeOf(m)})`}, ${(m.refresh / 1000).toFixed(2).replace(/\.?0+$/, '')} Hz`;
 
 function settings() {
   return new List('Settings', () => {
@@ -475,6 +477,12 @@ function picturePage() {
       {label: 'What the TV asks for', value: st.screen?.chosen ? undefined : 'Now', act: () => tryMode(null)},
       ...(st.screen?.modes || []).map(m => ({label: hz(m), value: st.screen.chosen && JSON.stringify(st.screen.chosen) === JSON.stringify(m) ? 'Now' : undefined, act: () => tryMode(m)})),
     ], 'Pick a faster rate here, such as 120 Hz, if your TV and cable can carry it. If the picture disappears, wait 15 seconds and it comes back.'))},
+    {label: 'Picture shape', value: st.screen?.shape || undefined, off: (st.screen?.shapes || []).length < 2,
+      note: (st.screen?.shapes || []).length < 2 ? 'This screen offers one shape only.' : 'For a screen that isn’t TV-shaped, such as a 16:10 monitor.',
+      always: (st.screen?.shapes || []).length < 2,
+      act: () => push(new List('Picture shape', () => (st.screen?.shapes || []).map(s => ({label: s.name, note: hz(s.mode), always: true,
+        value: s.name === st.screen.shape ? 'Now' : undefined, act: () => tryMode(s.mode)})),
+        'Pick the shape of your screen. If the picture disappears, wait 15 seconds and it comes back.'))},
     {label: 'Match the video’s frame rate', value: matching.find(m => m[0] === st.settings.match_refresh)[1], act: () => choose('Match the video’s frame rate', matching, st.settings.match_refresh, v => set('match_refresh', v))},
     {label: 'HDR', value: st.screen?.hdr_tv || st.settings.hdr !== 'off' ? {off: 'Off', apps: 'In apps that use it', always: 'Always on'}[st.settings.hdr] : 'Not offered by this TV', note: 'Brighter highlights and richer color, in apps that support it.', act: hdrPage},
     {label: 'Variable refresh rate in games', value: st.settings.vrr ? 'On' : 'Off', note: 'Smoother games on TVs with FreeSync or VRR.', act: () => set('vrr', !st.settings.vrr)},

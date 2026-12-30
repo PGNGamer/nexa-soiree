@@ -86,6 +86,10 @@ also needs an adapter that carries it, such as a Pulse-Eight USB-CEC adapter.
   480p. Those limits are set by the services.
 - YouTube uses VacuumTube, an unofficial app that shows YouTube's own TV interface.
   Its ad blocker is off to begin with. You can change that in its settings.
+- For a screen that isn't TV-shaped, such as a 16:10 monitor, pick its shape in
+  **Settings > Picture > Picture shape**. Only shapes the screen itself offers are
+  listed. On a 16:9 TV a 16:10 picture is stretched or gets black bars; the TV
+  decides which.
 - Crunchyroll has no TV version a PC may open, so its website runs in TV mode:
   enlarged to read from the couch, with a clear outline on the item the remote is
   on, and an episode opens full screen. Back leaves full screen. Not yet tried on
