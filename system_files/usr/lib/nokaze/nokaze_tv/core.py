@@ -709,7 +709,7 @@ class Core:
         self.installed = await system.installed_apps()
         self.net = await system.network()
         await self.listen_buttons()
-        loops = [self.loop_windows, self.loop_video, self.loop_time, self.loop_slow, self.loop_update,
+        loops = [self.loop_windows, self.loop_video, self.loop_time, self.loop_slow, self.loop_update, self.loop_steam,
                  self.controls.run]
         if self.shell_command:
             loops.append(self.loop_shell)
@@ -865,6 +865,8 @@ class Core:
             self.net = await system.network()
             if json.dumps(self.net) != before:
                 await self.push()
+            if rounds in (2, 8, 40):        # the sound system needs a moment after starting
+                await self.full_volume()
             if self.net["online"] and CHROME not in self.installed and rounds % 20 == 0:
                 self.install(CHROME, "The web player")
             if rounds % 960 == 0 or (self.net["online"] and '"online": false' in before):
@@ -903,6 +905,31 @@ class Core:
             if then and then["sleep"] and self.screen_off:     # still off: no button was pressed
                 await system.run("systemctl", "suspend")
                 self.last_input = time.monotonic()
+
+    async def full_volume(self) -> None:
+        """Once: turn the PC's own volume all the way up. Linux starts a new sound
+        output at 40%, which is very quiet on a TV. The TV sets the loudness."""
+        if self.store.data.get("volume_set"):
+            return
+        code, _ = await system.run("wpctl", "set-volume", "@DEFAULT_AUDIO_SINK@", "1.0", timeout=5)
+        if code == 0:
+            await system.run("wpctl", "set-mute", "@DEFAULT_AUDIO_SINK@", "0", timeout=5)
+            self.store.data["volume_set"] = True
+            self.store.save()
+
+    async def loop_steam(self) -> None:
+        """Steam stays in Big Picture. If its desktop window shows up, switch it back."""
+        asked = 0.0
+        while True:
+            await asyncio.sleep(4)
+            now, on = time.monotonic(), self.running
+            if not on or on["app"].get("flatpak") != "com.valvesoftware.Steam" or now - on["started"] < 30:
+                continue
+            titles = {w["title"] for w in await self.app_windows()}
+            if "Steam" in titles and "Steam Big Picture Mode" not in titles and now - asked > 20:
+                asked = now
+                log.info("Steam left Big Picture. Switching it back.")
+                await system.run(*self.native_command(on["app"]), "steam://open/bigpicture", timeout=15)
 
     # Updates ----------------------------------------------------------------
 

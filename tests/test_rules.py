@@ -570,3 +570,32 @@ def test_pairing_keeps_trying(monkeypatch):
     assert go(system.bluetooth_pair("AA:BB:CC:DD:EE:FF"))
     assert tries[0] == 3 and any("scan on" in c for c in ran) and "bluetoothctl trust AA:BB:CC:DD:EE:FF" in ran
     assert not go(system.bluetooth_pair("nonsense; rm -rf"))
+
+
+def test_volume_is_turned_up_once(tmp_path, monkeypatch):
+    core, ran = make_core(tmp_path, monkeypatch)
+    go(core.full_volume())
+    go(core.full_volume())
+    assert ran == ["wpctl set-volume @DEFAULT_AUDIO_SINK@ 1.0", "wpctl set-mute @DEFAULT_AUDIO_SINK@ 0"]
+
+
+@pytest.mark.parametrize("titles,back", [
+    (["Steam Big Picture Mode"], False), (["Steam"], True), (["Steam", "Steam Big Picture Mode"], False),
+    (["Sign in to Steam"], False), (["Hades"], False)])
+def test_steam_stays_in_big_picture(tmp_path, monkeypatch, titles, back):
+    import asyncio
+    core, ran = make_core(tmp_path, monkeypatch)
+    core.running = {"app": core.app("steam"), "started": -1000.0}
+
+    async def windows():
+        return [{"title": t} for t in titles]
+    core.app_windows = windows
+
+    async def rounds():
+        task = asyncio.create_task(core.loop_steam())
+        for _ in range(40):
+            await asyncio.sleep(0)
+        task.cancel()
+    go(rounds())
+    asked = [c for c in ran if "steam://open/bigpicture" in c]
+    assert len(asked) == (1 if back else 0)         # and only once, not on every look
