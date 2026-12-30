@@ -31,15 +31,7 @@ else
         timeout 25 "$@" about:blank > /tmp/try.log 2>&1; code=$?
         grep -v "^$" /tmp/try.log | tail -8 | cut -c1-220; echo "    ended with $code"
     }
-    if command -v strace > /dev/null; then
-        echo "--- the browser's last requests to the system"
-        strace -f -o /tmp/st.log google-chrome-stable --no-sandbox --test-type --headless=new --user-data-dir=/tmp/alone-st --dump-dom about:blank > /dev/null 2>&1
-        echo "lines: $(wc -l < /tmp/st.log)"
-        grep -n "SIGTRAP" /tmp/st.log | head -3
-        pid=$(grep -m1 "SIGTRAP" /tmp/st.log | cut -d' ' -f1)
-        echo "--- the last 45 of process $pid"; grep "^$pid " /tmp/st.log | tail -45 | cut -c1-230
-        echo "--- failed requests"; grep -E "= -1 E(PERM|NOSYS|INVAL|ACCES|NOMEM)" /tmp/st.log | grep -v "ioctl\|readlink\|ENOENT" | tail -25 | cut -c1-230
-    fi
+    try google-chrome-stable --no-sandbox --test-type --enable-logging=stderr --user-data-dir=/tmp/alone --ozone-platform=wayland
     exit 1
 fi
 grep -v "^$" /tmp/core.log | grep -i -E "error|traceback|refused|not installed" | head -10

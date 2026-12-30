@@ -69,11 +69,13 @@ mount -t tmpfs -o mode=1777 tmpfs "$root/tmp"
 mv "$root/etc/resolv.conf" "$work/resolv.conf.kept" 2>/dev/null || true
 cp /etc/resolv.conf "$root/etc/resolv.conf"
 install -m755 "$here/pi/setup.sh" "$here/pi/test-home.sh" "$root/tmp/"
-chroot "$root" /bin/bash /tmp/setup.sh
+# With none of this computer's own settings: GitHub's point at folders that don't exist inside the image.
+clean="env -i PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin LANG=C.UTF-8 TERM=dumb"
+chroot "$root" $clean /bin/bash /tmp/setup.sh
 
 # --- Does the home screen open? ------------------------------------------------------
 result=0
-chroot --userspec=nokaze:nokaze "$root" /bin/bash /tmp/test-home.sh || result=1
+chroot --userspec=nokaze:nokaze "$root" $clean /bin/bash /tmp/test-home.sh || result=1
 [ "$result" = 0 ] || { echo "--- what the computer's own log says"; dmesg 2>/dev/null | grep -i -E "chrome|chromium|segfault|trap|sigill" | tail -8 | cut -c1-220; }
 pkill -f "python3 -m nokaze_tv" || true; pkill -x sway || true; pkill -f google-chrome || true; sleep 2
 rm -rf "$root/home/nokaze/.config" "$root/home/nokaze/.cache" "$root/home/nokaze/.local" "$root/home/nokaze/.pki"
