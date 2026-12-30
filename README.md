@@ -116,6 +116,22 @@ goes back to the one before by itself.
 
 Run the tests with `python3 -m pytest tests`.
 
+## Yuki (optional)
+
+Yuki is your own assistant. She runs on your server at home, not on the TV. Soirée
+can open her page from a **Yuki** button at the top of the home screen.
+
+- **Off until you set her up:** in **Settings > Yuki**, enter her address and compare the
+  safety code with the one her installer printed. Nothing about her is in Soirée before that.
+- **Never on a kids' profile:** the button isn't shown there, and asking for her is refused.
+- **Her certificate:** her server signs its own. Soirée remembers the key that signs for
+  her and lets the browser accept that one key only, in a browser profile used for
+  nothing else.
+- **Talking to her** needs a microphone on the box. Without one you can still type.
+- Switch her off, change her address or forget her on the same page.
+
+Tried with a stand-in for her server, not with the real one.
+
 ## Raspberry Pi 5
 
 There is a second build for a Raspberry Pi 5. It is Raspberry Pi OS Lite with the same

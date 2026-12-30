@@ -16,7 +16,7 @@ from urllib.parse import urlsplit
 
 import aiohttp
 
-from . import cdp, hardware, parental, phone, refresh, sink, system, tvmode, updates
+from . import cdp, hardware, parental, phone, refresh, sink, system, tvmode, updates, yuki
 from .art import COLLECTIONS, Art
 from .controls import Controls
 from .icons import Icons
@@ -167,8 +167,24 @@ class Core:
     def apps(self) -> list[dict]:
         return self.catalog + self.store.data["custom_apps"]
 
+    def assistant_view(self) -> dict | None:
+        """What the screen may know about Yuki. `here` says whether this profile gets her button."""
+        saved = self.store.data.get("assistant")
+        if not saved:
+            return None
+        me = self.profile
+        return {"on": bool(saved.get("on")), "url": saved["url"], "code": saved["code"],
+                "here": bool(saved.get("on") and me and not me.get("kid"))}
+
+    def assistant(self) -> dict | None:
+        """Yuki, when a parent has set her up and switched her on. She is opened
+        from her own button, so she is not in the app list or the store."""
+        return yuki.app(self.store.data.get("assistant"))
+
     def app(self, app_id: str) -> dict:
         found = next((a for a in self.apps() if a["id"] == app_id), None)
+        if not found and app_id == yuki.APP_ID:
+            found = self.assistant()
         if not found:
             raise Refused("That app is no longer here.")
         return found
@@ -184,7 +200,7 @@ class Core:
 
     def is_added(self, app: dict) -> bool:
         if app["kind"] == "web":
-            return bool(app.get("custom")) or app["id"] in self.store.data["added"]
+            return bool(app.get("custom") or app.get("assistant")) or app["id"] in self.store.data["added"]
         return app["flatpak"] in self.installed
 
     # What the screen shows --------------------------------------------------
@@ -211,6 +227,7 @@ class Core:
             "blocked": blocked, "minutes_left": None if left is None else -(-left // 60),
             "apps": [app_view(a) for a in self.visible_apps()],
             "store": [app_view(a) for a in self.apps()],
+            "assistant": self.assistant_view(),
             "running": self.running["app"]["id"] if self.running else None,
             "opening": self.opening, "front": self.front,
             "browser_ready": CHROME in self.installed, "browser_progress": self.jobs.get(CHROME),
@@ -347,9 +364,14 @@ class Core:
 
     # Apps -------------------------------------------------------------------
 
+    def web_folder(self, app: dict) -> Path:
+        """Where the browser keeps sign-ins. Yuki has her own, because the
+        browser settings that let it accept her key must not reach other sites."""
+        return self.web_data / (f"{self.profile_id}-{app['id']}" if app.get("assistant") else self.profile_id)
+
     def web_args(self, app: dict, port: int) -> list[str]:
-        folder = self.web_data / self.profile_id
-        return [
+        folder = self.web_folder(app)
+        return (yuki.browser_flags(app) if app.get("assistant") else []) + [
             f"--user-data-dir={folder}", f"--app={app['url']}", "--kiosk",
             "--ozone-platform=wayland", f"--remote-debugging-port={port}",
             "--enable-spatial-navigation", "--no-first-run", "--no-default-browser-check",
@@ -385,9 +407,9 @@ class Core:
             await self.push()
             port = free_port() if app["kind"] == "web" or app.get("debug") else None
             if app["kind"] == "web":
-                (self.web_data / self.profile_id).mkdir(parents=True, exist_ok=True)
+                self.web_folder(app).mkdir(parents=True, exist_ok=True)
                 if app.get("tv", {}).get("zoom"):       # the browser is closed, so its settings are free
-                    tvmode.set_zoom(self.web_data / self.profile_id, tvmode.hosts(app), app["tv"]["zoom"])
+                    tvmode.set_zoom(self.web_folder(app), tvmode.hosts(app), app["tv"]["zoom"])
                 command = self.web_command + self.web_args(app, port)
             else:
                 self.prepare_native(app)
@@ -1254,6 +1276,44 @@ class Core:
         self.store.save()
 
     # Settings
+
+    # Yuki: off until a parent enters her address and agrees that the safety code matches.
+
+    async def op_yuki_look(self, a):
+        self.need_admin()
+        try:
+            found = await yuki.look(yuki.address(a.get("address", "")))
+        except (ValueError, yuki.Unreachable) as e:
+            raise Refused(str(e)) from e
+        return {"url": found["url"], "code": found["code"], "at_home": yuki.at_home(found["url"])}
+
+    async def op_yuki_save(self, a):
+        self.need_admin()
+        try:
+            found = await yuki.look(yuki.address(a.get("address", "")))
+        except (ValueError, yuki.Unreachable) as e:
+            raise Refused(str(e)) from e
+        if found["code"] != a.get("code"):      # the server changed between looking and agreeing
+            raise Refused("The safety code changed. Check the address and try again.")
+        self.store.data["assistant"] = {"on": True, **found}
+        self.store.save()
+
+    async def op_yuki_switch(self, a):
+        self.need_admin()
+        saved = self.store.data.get("assistant")
+        if not saved:
+            raise Refused("Set Yuki up first.")
+        saved["on"] = bool(a.get("on"))
+        self.store.save()
+        if not saved["on"] and self.running and self.running["app"].get("assistant"):
+            await self.close_app()
+
+    async def op_yuki_forget(self, a):
+        self.need_admin()
+        if self.running and self.running["app"].get("assistant"):
+            await self.close_app()
+        self.store.data["assistant"] = None
+        self.store.save()
 
     async def op_setting(self, a):
         self.need_admin()

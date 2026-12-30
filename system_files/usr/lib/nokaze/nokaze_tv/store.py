@@ -28,6 +28,7 @@ DEFAULTS = {
     "profiles": [],
     "custom_apps": [],
     "added": [],                        # websites chosen in the app store
+    "assistant": None,                  # Yuki, once a parent has set her up: {"on", "url", "code", "pin"}
     "remotes": [],
     "usage": {},                        # {"2026-12-25": {"profile id": seconds}}
     "bonus": {},                        # same shape, extra seconds a parent granted

@@ -90,6 +90,7 @@ const home = {
   get tiles() { return st.admin ? [...st.apps, STORE] : st.apps; },
   get tops() {
     const t = [{t: st.profile?.name || 'Choose profile', go: () => push(new Profiles())}];
+    if (st.assistant?.here) t.push({t: 'Yuki', go: () => quiet(go('launch', {app: 'yuki'}))});
     t.push({t: 'Settings', go: () => push(settings())});
     return t;
   },
@@ -387,6 +388,7 @@ function settings() {
       a && {label: 'Picture', value: st.screen ? hz(st.screen.mode) : 'No TV found', act: () => push(picturePage())},
       a && {label: 'Artwork and screensaver', value: st.collections[st.settings.art_collection], act: () => push(artPage())},
       a && {label: 'App store', value: st.apps.length ? `${st.apps.length} installed` : '', act: () => push(new Store())},
+      a && {label: 'Yuki', value: !st.assistant ? 'Not set up' : st.assistant.on ? 'On' : 'Off', act: () => push(yukiPage())},
       a && {label: 'Updates and time zone', act: () => push(systemPage())},
       a && {label: 'Developer mode', value: st.settings.developer ? 'On' : 'Off', note: 'Adds a page with every detail about this PC and TV.', act: () => set('developer', !st.settings.developer)},
       a && st.settings.developer && {label: 'System details', act: () => push(new Specs())},
@@ -395,6 +397,29 @@ function settings() {
       {label: 'Turn off', act: () => confirm('Turn off Nokaze TV?', 'Use the PC’s power button to turn it back on.', 'Turn off', () => go('power', {how: 'off'}))},
     ];
   });
+}
+
+/* Yuki: your own assistant on your server at home. Optional, and off until a parent sets her up. */
+function yukiPage() {
+  const setUp = () => {
+    const k = new Keyboard('Yuki’s address', async v => {
+      const found = await ask('yuki_look', {address: v});
+      pop();
+      confirm(`Safety code: ${found.code}`, 'Her installer printed a safety code. Go on only if it is the same as this one.' + (found.at_home ? '' : ' This address is not on your home network.'),
+        'It’s the same', async () => { await go('yuki_save', {address: found.url, code: found.code}); toast('Yuki is on. Her button is at the top of the home screen.'); });
+    }, {lead: 'What her installer printed, such as 192.168.1.20. You can also type on a paired phone.'});
+    k.wait = 'Looking for her.'; k.shift = false; push(k);
+  };
+  return new List('Yuki', () => {
+    const y = st.assistant;
+    if (!y) return [{label: 'Set up Yuki', note: 'You need her address and the safety code from her installer.', always: true, act: setUp}];
+    return [
+      {label: 'Yuki', value: y.on ? 'On' : 'Off', note: 'On puts a Yuki button at the top of the home screen. Kids’ profiles never get it.', always: true, act: () => go('yuki_switch', {on: !y.on})},
+      {label: 'Her address', value: y.url.replace('https://', '').replace(/\/$/, ''), act: setUp},
+      {label: 'Safety code', value: y.code, off: true},
+      {label: 'Forget Yuki', gap: true, act: () => confirm('Forget Yuki?', 'Her button and address leave Nokaze TV. Nothing changes on her server.', 'Forget', () => go('yuki_forget'))},
+    ];
+  }, 'Your own assistant, running on your server at home. Nokaze TV opens her page. To talk to her, this box needs a microphone.');
 }
 
 function askName(title, value, act) { push(new Keyboard(title, async v => { await act(v); pop(); }, {value})); }

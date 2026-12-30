@@ -1186,3 +1186,116 @@ def test_one_core_serves_the_pc_and_the_raspberry_pi(tmp_path, monkeypatch):
     assert len(pc.catalog) == len(everything)
     assert {a["id"] for a in everything} - {a["id"] for a in arm.catalog} == {a["id"] for a in everything if "aarch64" not in a.get("only", ["aarch64"])}
     assert all(a["kind"] != "web" for a in everything if a.get("only"))     # websites run anywhere
+
+
+# --- Yuki, the optional assistant ------------------------------------------------
+
+@pytest.mark.parametrize("typed,want", [
+    ("192.168.1.20", "https://192.168.1.20:8765/"), (" 192.168.1.20:9000/ ", "https://192.168.1.20:9000/"),
+    ("https://Yuki.local", "https://yuki.local:8765/"), ("https://10.0.0.5:8765/", "https://10.0.0.5:8765/")])
+def test_yukis_address_can_be_typed_the_short_way(typed, want):
+    from nokaze_tv import yuki
+    assert yuki.address(typed) == want
+
+
+@pytest.mark.parametrize("typed", ["", "http://192.168.1.20", "ftp://x", "192.168.1.20:99999", "my server", "https://"])
+def test_a_wrong_address_for_yuki_is_refused(typed):
+    from nokaze_tv import yuki
+    with pytest.raises(ValueError):
+        yuki.address(typed)
+
+
+@pytest.fixture
+def yuki_server(tmp_path):
+    """A stand-in for Yuki's server: its own signer, and a certificate signed by it, made the way hers are."""
+    import ssl
+    import subprocess
+
+    def sh(*cmd, **kw):
+        return subprocess.run(cmd, check=True, capture_output=True, cwd=tmp_path, **kw).stdout
+    sh("openssl", "ecparam", "-name", "prime256v1", "-genkey", "-noout", "-out", "ca.key")
+    sh("openssl", "req", "-x509", "-new", "-key", "ca.key", "-days", "30", "-subj", "/CN=Home assistant (this house only)", "-out", "ca.crt")
+    sh("openssl", "ecparam", "-name", "prime256v1", "-genkey", "-noout", "-out", "server.key")
+    sh("openssl", "req", "-new", "-key", "server.key", "-subj", "/CN=Home assistant", "-out", "server.csr")
+    (tmp_path / "ext").write_text("subjectAltName=IP:127.0.0.1\n")
+    sh("openssl", "x509", "-req", "-in", "server.csr", "-CA", "ca.crt", "-CAkey", "ca.key", "-CAcreateserial", "-days", "30", "-extfile", "ext", "-out", "leaf.crt")
+    (tmp_path / "server.crt").write_bytes((tmp_path / "leaf.crt").read_bytes() + (tmp_path / "ca.crt").read_bytes())
+    print_of = sh("openssl", "x509", "-in", "ca.crt", "-noout", "-fingerprint", "-sha256").decode().split("=")[1].replace(":", "").strip()
+    key = sh("openssl", "x509", "-in", "ca.crt", "-noout", "-pubkey")
+    der = subprocess.run(["openssl", "pkey", "-pubin", "-outform", "der"], input=key, check=True, capture_output=True).stdout
+    import base64
+    import hashlib
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    ctx.load_cert_chain(tmp_path / "server.crt", tmp_path / "server.key")
+    return {"tls": ctx, "code": "-".join(print_of[i:i + 4] for i in range(0, 16, 4)),
+            "pin": base64.b64encode(hashlib.sha256(der).digest()).decode()}
+
+
+def test_yukis_safety_code_and_key_are_read_from_her_server(yuki_server):
+    """The code must be the one her installer prints, and the key the one the browser will be told to accept."""
+    from nokaze_tv import yuki
+
+    async def scene():
+        async def hello(reader, writer):
+            writer.close()
+        server = await asyncio.start_server(hello, "127.0.0.1", 0, ssl=yuki_server["tls"])
+        port = server.sockets[0].getsockname()[1]
+        found = await yuki.look(f"https://127.0.0.1:{port}/")
+        server.close()
+        with pytest.raises(yuki.Unreachable):
+            await yuki.look(f"https://127.0.0.1:{port}/", timeout=2)          # nothing there any more
+        return found, port
+    found, port = go(scene())
+    assert found == {"url": f"https://127.0.0.1:{port}/", "code": yuki_server["code"], "pin": yuki_server["pin"]}
+    with pytest.raises(ValueError):
+        yuki.public_key_of(b"not a certificate at all")
+
+
+def test_yuki_is_off_until_a_parent_sets_her_up_and_never_for_kids(tmp_path, monkeypatch):
+    from nokaze_tv import core as c, yuki
+    core, ran = make_core(tmp_path, monkeypatch)
+    dad = core.store.profile(go(core.op_save_profile({"name": "Dad"}))["id"])
+    core.profile_id = dad["id"]
+    assert core.state()["assistant"] is None and core.assistant() is None
+    with pytest.raises(c.Refused):
+        core.app("yuki")                                     # not there at all until she is set up
+
+    seen = {"url": "https://192.168.1.20:8765/", "code": "AB12-CD34-EF56-0789", "pin": "cGlu"}
+
+    async def look(url, timeout=8):
+        assert url == seen["url"]
+        return dict(seen)
+    monkeypatch.setattr(yuki, "look", look)
+    shown = go(core.op_yuki_look({"address": "192.168.1.20"}))
+    assert shown == {"url": seen["url"], "code": seen["code"], "at_home": True}
+    assert core.store.data["assistant"] is None              # looking saves nothing
+    with pytest.raises(c.Refused):
+        go(core.op_yuki_save({"address": "192.168.1.20", "code": "0000-0000-0000-0000"}))    # not the code that was shown
+    go(core.op_yuki_save({"address": "192.168.1.20", "code": seen["code"]}))
+    assert core.state()["assistant"] == {"on": True, "url": seen["url"], "code": seen["code"], "here": True}
+
+    # She has her own button, so she is not a tile and not in the store.
+    her = core.app("yuki")
+    assert her["assistant"] and all(a["id"] != "yuki" for a in core.apps() + core.visible_apps())
+    args = core.web_args(her, 9000)
+    assert f"--ignore-certificate-errors-spki-list={seen['pin']}" in args and f"--app={seen['url']}" in args
+    folder = next(a for a in args if a.startswith("--user-data-dir=")).split("=", 1)[1]
+    assert folder.endswith(f"{dad['id']}-yuki")              # the setting that accepts her key reaches no other site
+    netflix = core.web_args(core.app("netflix"), 9001)
+    assert not any("spki" in a or "fake-ui" in a for a in netflix) and f"--user-data-dir={core.web_data / dad['id']}" in netflix
+
+    # A kids' profile has no button, and asking anyway is refused.
+    core.store.data["pin"] = store.hash_secret("1234")
+    kid = core.store.profile(go(core.op_save_profile({"name": "Kai", "kid": True}))["id"])
+    core.profile_id = kid["id"]
+    assert core.state()["assistant"]["here"] is False
+    with pytest.raises(c.Refused):
+        go(core.launch("yuki"))
+    with pytest.raises(c.Refused):
+        go(core.op_yuki_switch({"on": False}))               # and a child can't change her settings
+
+    core.profile_id = dad["id"]
+    go(core.op_yuki_switch({"on": False}))
+    assert core.assistant() is None and core.state()["assistant"]["here"] is False
+    go(core.op_yuki_forget({}))
+    assert core.state()["assistant"] is None
