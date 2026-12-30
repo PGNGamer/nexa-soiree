@@ -40,13 +40,19 @@ systemctl mask getty@tty1.service
 systemctl list-unit-files 'userconf*' 'cloud-*' --no-legend || true
 systemctl mask userconfig.service || true
 
+# --- Wi-Fi ----------------------------------------------------------------------------
+# Raspberry Pi OS keeps Wi-Fi switched off until it knows the country. Soirée has no
+# screen for that yet, so start with the United States and leave the radio on.
+rm -f /var/lib/systemd/rfkill/*wlan* /var/lib/systemd/rfkill/*:wlan 2>/dev/null || true
+WIFI_COUNTRY=US
+
 # --- Boot screen ------------------------------------------------------------------
 mv /etc/nokaze/plymouthd.conf /etc/plymouth/plymouthd.conf
 plymouth-set-default-theme nokaze
 boot=/boot/firmware
-sed -i 's/ quiet\b//; s/ splash\b//; s/ plymouth.ignore-serial-consoles\b//' $boot/cmdline.txt
+sed -i 's/ quiet\b//; s/ splash\b//; s/ plymouth.ignore-serial-consoles\b//; s/ cfg80211.ieee80211_regdom=[A-Z]*//' $boot/cmdline.txt
 # One line. The serial console is named in it, and Plymouth shows plain text when it sees one.
-sed -i '1 s/$/ quiet splash plymouth.ignore-serial-consoles vt.global_cursor_default=0 loglevel=3 logo.nologo/' $boot/cmdline.txt
+sed -i '1 s/$/ quiet splash plymouth.ignore-serial-consoles vt.global_cursor_default=0 loglevel=3 logo.nologo cfg80211.ieee80211_regdom='$WIFI_COUNTRY'/' $boot/cmdline.txt
 grep -q '^disable_splash=1' $boot/config.txt || printf '\n# Soirée: no rainbow square before the logo\ndisable_splash=1\n' >> $boot/config.txt
 echo "CMDLINE $(cat $boot/cmdline.txt)"
 update-initramfs -u -k all || update-initramfs -u || true

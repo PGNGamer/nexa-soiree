@@ -18,7 +18,7 @@ printf '#!/bin/sh\necho "$1" >> /tmp/helper.log\n[ "$1" = status ] && exit 1\nex
 NOKAZE_HELPER=/tmp/helper NOKAZE_SHELL_BROWSER="google-chrome-stable --no-sandbox --test-type" PYTHONPATH=/usr/lib/nokaze PYTHONDONTWRITEBYTECODE=1 \
     python3 -m nokaze_tv > /tmp/core.log 2>&1 &
 for _ in $(seq 45); do sleep 2; grep -q healthy /tmp/helper.log 2>/dev/null && break; done
-grim -t jpeg -q 70 /tmp/home.jpg 2>/dev/null && echo "PICTURE pi-home $(base64 -w0 /tmp/home.jpg)"
+if grim /tmp/home.png; then echo "PICTURE pi-home $(base64 -w0 /tmp/home.png)"; else echo "No picture of the screen."; fi
 if grep -q healthy /tmp/helper.log 2>/dev/null; then
     echo "HOME SCREEN: opened on ARM"
 else
