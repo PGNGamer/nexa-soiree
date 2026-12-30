@@ -1,4 +1,9 @@
-"""App logos, taken from each app's own package or website. None are bundled."""
+"""App logos, taken from each app's own package or website. None are bundled.
+
+An app in the catalogue can name a "logo" page. That is for a service whose
+package carries a different picture, such as a YouTube player with its own icon:
+the logo then comes from the service's website, and the package is the fallback.
+"""
 from __future__ import annotations
 
 import asyncio
@@ -84,20 +89,26 @@ class Icons:
         except (OSError, ValueError, KeyError):
             return None
 
-    def fresh(self, app_id: str) -> bool:
+    def fresh(self, app: dict) -> bool:
         try:
-            at = json.loads((self.folder / f"{app_id}.json").read_text())["at"]
+            meta = json.loads((self.folder / f"{app['id']}.json").read_text())
+            at = meta["at"]
         except (OSError, ValueError, KeyError):
             return False
+        if app.get("logo") and meta.get("from") != app["logo"]:
+            return False                    # saved before this app had a logo page
         return time.time() - at < KEEP_DAYS * 86400
 
-    def save(self, app_id: str, raw: bytes) -> bool:
+    def save(self, app_id: str, raw: bytes, origin: str | None = None, soon: bool = False) -> bool:
+        """origin is the logo page this was meant to come from. soon means it
+        came from somewhere else instead, so look again tomorrow."""
         ready = tidy(raw)
         if not ready:
             return False
+        at = time.time() - ((KEEP_DAYS - 1) * 86400 if soon else 0)
         self.folder.mkdir(parents=True, exist_ok=True)
         (self.folder / f"{app_id}.png").write_bytes(ready[0])
-        (self.folder / f"{app_id}.json").write_text(json.dumps({"fills": ready[1], "at": time.time()}))
+        (self.folder / f"{app_id}.json").write_text(json.dumps({"fills": ready[1], "at": at, "from": origin}))
         return True
 
     def installed(self, flatpak: str) -> bytes | None:
@@ -110,7 +121,7 @@ class Icons:
 
     async def update(self, apps: list[dict], on_new=None) -> int:
         """Fetch logos that are missing or a month old. Returns how many changed."""
-        todo = [a for a in apps if not self.fresh(a["id"]) and a["id"] not in self.busy]
+        todo = [a for a in apps if not self.fresh(a) and a["id"] not in self.busy]
         if not todo:
             return 0
         self.busy |= {a["id"] for a in todo}
@@ -140,16 +151,22 @@ class Icons:
         return done
 
     async def one(self, s, app: dict) -> bool:
+        logo = app.get("logo")
+        if logo and await self.from_site(s, app["id"], logo, origin=logo):
+            return True
         if app.get("flatpak"):
             raw = self.installed(app["flatpak"])
             if not raw:
                 info = json.loads(await self.get(s, FLATHUB + app["flatpak"]))
                 raw = await self.get(s, info["icon"])
-            return await asyncio.to_thread(self.save, app["id"], raw)
-        parts = urlsplit(app["url"])
+            return await asyncio.to_thread(self.save, app["id"], raw, logo, bool(logo))
+        return await self.from_site(s, app["id"], app["url"])
+
+    async def from_site(self, s, app_id: str, address: str, origin: str | None = None) -> bool:
+        parts = urlsplit(address)
         root = f"{parts.scheme}://{parts.netloc}/"
         found: list[tuple[int, str]] = []
-        for page in dict.fromkeys((root, app["url"])):
+        for page in dict.fromkeys((root, address)):
             try:
                 text = (await self.get(s, page)).decode(errors="replace")
             except (aiohttp.ClientError, ValueError, asyncio.TimeoutError):
@@ -172,7 +189,7 @@ class Icons:
             if url.split("?")[0].endswith(".svg"):
                 continue
             try:
-                if await asyncio.to_thread(self.save, app["id"], await self.get(s, url)):
+                if await asyncio.to_thread(self.save, app_id, await self.get(s, url), origin):
                     return True
             except (aiohttp.ClientError, OSError, ValueError, asyncio.TimeoutError):
                 continue

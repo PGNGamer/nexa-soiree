@@ -1,7 +1,7 @@
 """Talks to an open web app through Chrome's own control port (this PC only).
 
-Used for four things: reading the video's frame rate, going back a page, typing
-text from your phone, and keeping a kid's app on its own site.
+Used for five things: reading the video's frame rate, going back a page, typing
+text from your phone, keeping a kid's app on its own site, and TV mode.
 """
 from __future__ import annotations
 
@@ -41,6 +41,8 @@ SAMPLER = r"""
   return {playing: true, fps: v.__nokaze.fps, rate: v.playbackRate, height: v.videoHeight};
 })()
 """
+
+IN_FULLSCREEN = "!!document.fullscreenElement"
 
 LEAVE_FULLSCREEN = r"""
 (() => { if (document.fullscreenElement) { document.exitFullscreen(); return true } return false })()
@@ -97,6 +99,13 @@ class Page:
             if info and info.get("playing") and (info.get("height") or 0) >= (best.get("height") or 0):
                 best = info
         return best
+
+    async def full_screen(self) -> bool:
+        """Whether the page, or a player inside it, fills the screen."""
+        for t in await self.targets():
+            if t["type"] in ("page", "iframe") and await self.evaluate(t, IN_FULLSCREEN):
+                return True
+        return False
 
     async def back(self) -> bool:
         """Go back one step. False means there is nothing left to go back to."""

@@ -16,7 +16,7 @@ from urllib.parse import urlsplit
 
 import aiohttp
 
-from . import cdp, hardware, parental, phone, refresh, sink, system, updates
+from . import cdp, hardware, parental, phone, refresh, sink, system, tvmode, updates
 from .art import COLLECTIONS, Art
 from .controls import Controls
 from .icons import Icons
@@ -379,6 +379,8 @@ class Core:
             port = free_port() if app["kind"] == "web" or app.get("debug") else None
             if app["kind"] == "web":
                 (self.web_data / self.profile_id).mkdir(parents=True, exist_ok=True)
+                if app.get("tv", {}).get("zoom"):       # the browser is closed, so its settings are free
+                    tvmode.set_zoom(self.web_data / self.profile_id, tvmode.hosts(app), app["tv"]["zoom"])
                 command = self.web_command + self.web_args(app, port)
             else:
                 self.prepare_native(app)
@@ -804,11 +806,25 @@ class Core:
                     target = await run["page"].main()
                     if target and not parental.url_allowed(target["url"], run["app"]["domains"]):
                         await run["page"].go(run["app"]["url"])
+                if run["app"].get("tv"):
+                    await self.tv_mode(run)
             except APP_ERRORS:
                 self.video = {"playing": False}
                 continue
             if self.running is run and self.front == APP:
                 await self.match_video()
+
+    async def tv_mode(self, run: dict) -> None:
+        """Keeps a website app easy to use from the couch. See tvmode.py."""
+        page = run["page"]
+        target = await page.main()
+        if not target:
+            return
+        await page.evaluate(target, tvmode.OUTLINE)
+        if tvmode.open_full_screen(run["app"], target["url"], bool(self.video.get("playing")), run.get("tv_full")):
+            run["tv_full"] = target["url"]
+            if self.sink and not await page.full_screen():
+                await self.sink.key("f")        # the player's own full-screen key
 
     async def loop_time(self) -> None:
         """Clock, screen time, bedtime and the screensaver."""

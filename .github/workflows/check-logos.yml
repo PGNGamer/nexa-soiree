@@ -1,0 +1,33 @@
+name: Check the app logos
+
+# Fetches logos from the real websites, the way a Soirée PC does, and shows them
+# as a picture. Start it by hand after changing where a logo comes from.
+on:
+  workflow_dispatch:
+    inputs:
+      apps:
+        description: App ids, with spaces between. Empty means all of them.
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  logos:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Fetch the logos
+        env:
+          APPS: ${{ inputs.apps }}
+        run: |
+          python3 -m venv venv
+          venv/bin/pip install -q aiohttp pillow
+          venv/bin/python ci/logos.py out $APPS
+          echo "PICTURE logos $(base64 -w0 out/sheet.png)"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: logos
+          path: out
+          retention-days: 7

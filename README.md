@@ -86,6 +86,10 @@ also needs an adapter that carries it, such as a Pulse-Eight USB-CEC adapter.
   480p. Those limits are set by the services.
 - YouTube uses VacuumTube, an unofficial app that shows YouTube's own TV interface.
   Its ad blocker is off to begin with. You can change that in its settings.
+- Crunchyroll has no TV version a PC may open, so its website runs in TV mode:
+  enlarged to read from the couch, with a clear outline on the item the remote is
+  on, and an episode opens full screen. Back leaves full screen. Not yet tried on
+  a real TV.
 - Kids' profiles control which apps open, for how long, and bedtime. They can't filter
   shows inside an app, so set up a kids' profile in Netflix and Crunchyroll too.
 - The phone remote is not encrypted. Use it on a home network you trust.

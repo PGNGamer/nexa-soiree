@@ -762,3 +762,198 @@ def test_startup_menu_is_hidden_safely(tmp_path):
     text = (tmp_path / "custom.cfg").read_text()
     assert "timeout_style=hidden" in text and "timeout=1" in text
     assert run() == "" and sorted(p.name for p in tmp_path.iterdir()) == ["custom.cfg", "grub.cfg"]
+
+
+def test_a_service_logo_comes_from_its_own_website(tmp_path):
+    """YouTube's player and Plex's player carry their own pictures. The logo on
+    the home screen is the service's, and the package's is only the fallback."""
+    import io
+    from aiohttp import web
+    from PIL import Image
+    from nokaze_tv import icons
+
+    def png(color):
+        b = io.BytesIO(); Image.new("RGBA", (192, 192), color).save(b, "PNG"); return b.getvalue()
+
+    def color(folder):
+        return Image.open(folder / "tube.png").convert("RGB").getpixel((5, 5))
+    packages = tmp_path / "flatpak"
+    (packages / "512x512/apps").mkdir(parents=True)
+    (packages / "512x512/apps/org.player.Tube.png").write_bytes(png("blue"))
+    up = {"site": True}
+
+    async def home(request):
+        if not up["site"]:
+            raise web.HTTPForbidden()
+        return web.Response(text='<link rel="icon" sizes="192x192" href="/logo.png">', content_type="text/html")
+
+    async def logo(request):
+        return web.Response(body=png("red"), content_type="image/png")
+
+    async def scene():
+        site = web.Application()
+        site.add_routes([web.get("/", home), web.get("/logo.png", logo)])
+        runner = web.AppRunner(site)
+        await runner.setup()
+        server = web.TCPSite(runner, "127.0.0.1", 0)
+        await server.start()
+        port = runner.addresses[0][1]
+        app = {"id": "tube", "name": "Tube", "flatpak": "org.player.Tube", "logo": f"http://127.0.0.1:{port}/"}
+        plain = {"id": "tube", "name": "Tube", "flatpak": "org.player.Tube"}
+
+        box = icons.Icons(tmp_path / "a", [packages], allow_http=True)
+        assert await box.update([plain]) == 1 and color(box.folder) == (0, 0, 255)
+        assert box.fresh(plain) and not box.fresh(app)       # saved before the app had a logo page
+        assert await box.update([app]) == 1 and color(box.folder) == (255, 0, 0)
+        assert box.fresh(app) and await box.update([app]) == 0
+
+        up["site"] = False                                   # the website turns the PC away
+        box = icons.Icons(tmp_path / "b", [packages], allow_http=True)
+        assert await box.update([app]) == 1 and color(box.folder) == (0, 0, 255)
+        meta = json.loads((box.folder / "tube.json").read_text())
+        assert box.fresh(app) and 0 < meta["at"] + icons.KEEP_DAYS * 86400 - __import__("time").time() <= 86400
+        await runner.cleanup()
+    go(scene())
+
+
+def test_tv_mode_enlarges_only_its_own_site(tmp_path):
+    from nokaze_tv import tvmode
+    apps = json.loads((Path(art.__file__).parent / "apps.json").read_text())
+    crunchy = next(a for a in apps if a["id"] == "crunchyroll")
+    names = tvmode.hosts(crunchy)
+    assert names[0] == "www.crunchyroll.com" and "sso.crunchyroll.com" in names and "crunchyroll.com" in names
+    assert not [a["id"] for a in apps if a.get("tv") and a["kind"] != "web"]
+
+    file = tmp_path / "Default/Preferences"
+    assert tvmode.set_zoom(tmp_path, names, 1.5)             # a profile that has never been opened
+    levels = json.loads(file.read_text())["partition"]["per_host_zoom_levels"]["x"]
+    assert set(levels) == set(names) and abs(1.2 ** levels["www.crunchyroll.com"]["zoom_level"] - 1.5) < 1e-6
+
+    # A profile in use keeps everything else it had, such as another site's zoom.
+    file.write_text(json.dumps({"profile": {"name": "Dad"}, "partition": {"per_host_zoom_levels": {"x": {
+        "www.netflix.com": {"zoom_level": 1.0}}}}}))
+    assert tvmode.set_zoom(tmp_path, names, 1.5)
+    prefs = json.loads(file.read_text())
+    assert prefs["profile"] == {"name": "Dad"}
+    assert prefs["partition"]["per_host_zoom_levels"]["x"]["www.netflix.com"] == {"zoom_level": 1.0}
+    before = file.read_text()
+    assert tvmode.set_zoom(tmp_path, names, 1.5) and file.read_text() == before      # nothing to change
+
+    file.write_text("{ damaged")
+    assert not tvmode.set_zoom(tmp_path, names, 1.5) and file.read_text() == "{ damaged"
+
+
+EPISODE = "https://www.crunchyroll.com/watch/GR3VWXP96/the-journeys-end"
+
+
+@pytest.mark.parametrize("address,playing,done,want", [
+    (EPISODE, True, None, True),
+    (EPISODE, False, None, False),                          # nothing playing yet
+    (EPISODE, True, EPISODE, False),                        # Back was pressed: stay out of full screen
+    (EPISODE.replace("GR3VWXP96", "NEXT"), True, EPISODE, True),
+    ("https://www.crunchyroll.com/", True, None, False),    # a preview on the front page
+    ("https://www.crunchyroll.com/series/watchlist?x=/watch/", True, None, False),
+])
+def test_tv_mode_full_screen_rule(address, playing, done, want):
+    from nokaze_tv import tvmode
+    app = {"tv": {"fullscreen": "/watch/"}}
+    assert tvmode.open_full_screen(app, address, playing, done) is want
+    assert tvmode.open_full_screen({}, address, playing, done) is False
+
+
+def test_tv_mode_opens_an_episode_full_screen_once(tmp_path, monkeypatch):
+    core, ran = make_core(tmp_path, monkeypatch)
+    keys, scripts = [], []
+
+    class Keys:
+        async def key(self, name):
+            keys.append(name)
+
+    class Page:
+        address, full = EPISODE, False
+
+        async def main(self):
+            return {"url": self.address}
+
+        async def evaluate(self, target, script):
+            scripts.append(script)
+
+        async def full_screen(self):
+            return self.full
+    core.sink, page = Keys(), Page()
+    run = {"app": core.app("crunchyroll"), "page": page}
+
+    core.video = {"playing": False}
+    go(core.tv_mode(run))
+    assert keys == [] and len(scripts) == 1                 # the outline goes on straight away
+    core.video = {"playing": True}
+    go(core.tv_mode(run))
+    go(core.tv_mode(run))
+    assert keys == ["f"]                                    # once, even after Back leaves full screen
+    page.address, page.full = EPISODE.replace("GR3VWXP96", "NEXT"), True
+    go(core.tv_mode(run))
+    assert keys == ["f"]                                    # the next episode is already full screen
+    page.address, page.full = "https://www.crunchyroll.com/", False
+    go(core.tv_mode(run))
+    assert keys == ["f"]
+
+
+@pytest.mark.skipif(not os.environ.get("NOKAZE_BROWSER"), reason="needs a real browser: set NOKAZE_BROWSER to its command")
+def test_tv_mode_in_a_real_browser(tmp_path):
+    """The saved zoom gives a 1280-wide page on a 1920 screen, and the outline
+    goes on once, also on a site that forbids added styles."""
+    import shutil
+    import socket
+    import subprocess
+    from aiohttp import web
+    from nokaze_tv import cdp, tvmode
+
+    def free():
+        s = socket.socket(); s.bind(("127.0.0.1", 0)); n = s.getsockname()[1]; s.close(); return n
+
+    async def home(request):
+        return web.Response(text="<!doctype html><title>t</title><style>a{outline:none}</style><a id=a href=#x>One</a>",
+                            content_type="text/html", headers={"Content-Security-Policy": "style-src 'self'"})
+
+    async def scene():
+        site = web.Application()
+        site.add_routes([web.get("/", home)])
+        runner = web.AppRunner(site)
+        await runner.setup()
+        await web.TCPSite(runner, "127.0.0.1", 0).start()
+        address = f"http://127.0.0.1:{runner.addresses[0][1]}/"
+        seen = {}
+        for name, zoom in (("plain", None), ("tv", 1.5)):
+            profile, port = tmp_path / name, free()
+            if zoom:
+                assert tvmode.set_zoom(profile, tvmode.hosts({"url": address}), zoom)
+            browser = subprocess.Popen(
+                os.environ["NOKAZE_BROWSER"].split() + ["--headless=new", "--no-sandbox", f"--user-data-dir={profile}",
+                f"--remote-debugging-port={port}", "--window-size=1920,1080", "--no-first-run", f"--app={address}"],
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            try:
+                page, target = cdp.Page(port), None
+                for _ in range(60):
+                    await asyncio.sleep(0.5)
+                    try:
+                        target = await page.main()
+                    except Exception:
+                        continue
+                    if target and target["url"] == address:
+                        break
+                await asyncio.sleep(1)
+                seen[name] = await page.evaluate(target, "({w: innerWidth, dpr: devicePixelRatio})")
+                if zoom:
+                    first = await page.evaluate(target, tvmode.OUTLINE)
+                    again = await page.evaluate(target, tvmode.OUTLINE)
+                    await page.call(target, ("Input.dispatchKeyEvent", {"type": "keyDown", "key": "Tab", "code": "Tab", "windowsVirtualKeyCode": 9}))
+                    style = await page.evaluate(target, "getComputedStyle(document.activeElement).outlineStyle + ' ' + document.activeElement.id")
+                    seen["outline"] = (first, again, style, await page.full_screen())
+            finally:
+                browser.terminate()
+                browser.wait()
+        await runner.cleanup()
+        return seen
+    seen = go(scene())
+    assert seen["plain"] == {"w": 1920, "dpr": 1} and seen["tv"] == {"w": 1280, "dpr": 1.5}
+    assert seen["outline"] == (True, False, "solid a", False)
