@@ -730,7 +730,9 @@ function swap(box, src, before) {
   const img = el('img', {src, alt: ''});
   before?.(img);
   img.decode().then(() => {
-    box.prepend(...box.querySelectorAll('img'), img);
+    // After the pictures already there, without moving them: moving a picture starts its slow drift again, which shows as a jump.
+    const last = [...box.querySelectorAll('img')].pop();
+    last ? last.after(img) : box.prepend(img);
     requestAnimationFrame(() => requestAnimationFrame(() => {
       img.classList.add('on');
       setTimeout(() => box.querySelectorAll('img').forEach(o => o !== img && o.remove()), 3200);
@@ -749,13 +751,17 @@ function saverFrame() {
   shownArt = a;
   const t = st.settings.art_seconds;
   swap(box, a.src, img => { img.style.setProperty('--t', t + 4 + 's'); img.style.setProperty('--dx', Math.random() < .5 ? '1.4%' : '-1.4%'); img.style.setProperty('--dy', Math.random() < .5 ? '1%' : '-1%'); });
-  box.querySelectorAll('.plaque,.clock,.veil').forEach(n => n.remove());
-  box.append(el('div', {class: 'veil'}), el('div', {class: 'plaque'}, el('i', {}, a.title), byline(a)), el('div', {class: 'clock'}, st.clock));
-  box.classList.toggle('flip');              // swap sides so nothing burns in
+  // The words fade out with the old picture and in with the new one, on the other side so nothing burns in.
+  const flip = !box.querySelector('.plaque.flip:not(.out)') && !!box.querySelector('.plaque');
+  box.querySelectorAll('.plaque,.clock').forEach(n => { n.classList.add('out'); setTimeout(() => n.remove(), 1700); });
+  if (!box.querySelector('.veil')) box.append(el('div', {class: 'veil'}));
+  const side = flip ? ' flip' : '', words = [el('div', {class: 'plaque' + side}, el('i', {}, a.title), byline(a)), el('div', {class: 'clock' + side}, st.clock)];
+  box.append(...words);
+  setTimeout(() => words.forEach(n => n.classList.add('on')), 1500);
 }
 function showSaver(on) {
   const box = $('#saver');
-  if (on === !box.hidden) { const c = box.querySelector('.clock'); if (c) c.textContent = st.clock; return; }
+  if (on === !box.hidden) { const c = box.querySelector('.clock:not(.out)'); if (c) c.textContent = st.clock; return; }
   clearInterval(saverTimer);
   box.hidden = !on;
   if (on) { saverFrame(); saverTimer = setInterval(saverFrame, st.settings.art_seconds * 1000); }

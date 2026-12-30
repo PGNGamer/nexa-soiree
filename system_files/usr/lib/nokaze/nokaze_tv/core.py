@@ -714,8 +714,17 @@ class Core:
         fps = refresh.snap_fps(info.get("fps") or 0)
         if not fps:
             return
-        self.fps_seen = (self.fps_seen + [fps])[-2:]
-        if len(self.fps_seen) < 2 or self.fps_seen[0] != self.fps_seen[1]:
+        # Changing rate blanks the TV for a second or two, so it has to be worth
+        # it. A preview that plays in a corner never is. "When it helps" also
+        # leaves adverts and short clips alone and waits until the rate has held
+        # for eight seconds: looks happen every two.
+        careful = setting != "exact"
+        if not info.get("wide", True) or (careful and not info.get("long", True)):
+            self.fps_seen = []
+            return
+        need = 4 if careful else 2
+        self.fps_seen = (self.fps_seen + [fps])[-need:]
+        if len(self.fps_seen) < need or len(set(self.fps_seen)) != 1:
             return
         screen = await self.sway.screen()
         if not screen or not screen.get("current_mode"):

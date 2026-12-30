@@ -39,7 +39,11 @@ SAMPLER = r"""
     };
     v.requestVideoFrameCallback(step);
   }
-  return {playing: true, fps: v.__nokaze.fps, rate: v.playbackRate, height: v.videoHeight};
+  // wide: it fills the page, so it is what's being watched and not a preview.
+  // long: two minutes or more, or live. Adverts and previews are shorter.
+  return {playing: true, fps: v.__nokaze.fps, rate: v.playbackRate, height: v.videoHeight,
+          wide: !!document.fullscreenElement || v.getBoundingClientRect().width >= innerWidth * 0.8,
+          long: !(v.duration < 120)};
 })()
 """
 

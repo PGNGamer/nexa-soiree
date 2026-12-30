@@ -1119,3 +1119,43 @@ def test_an_app_that_never_opens_says_why(tmp_path, monkeypatch):
     assert {"label": "Didn't open", "value": "Spotify, just now"} in rows
     assert {"label": "It said (2)", "value": "error: no display"} in rows
     assert c.system.last_lines(tmp_path / "missing") == []
+
+
+def test_the_screen_rate_only_follows_what_is_being_watched(tmp_path, monkeypatch):
+    """Changing rate blanks the TV, so previews, adverts and short clips don't do it."""
+    core, ran = make_core(tmp_path, monkeypatch)
+    state = {"name": "HDMI-A-1", "modes": modes(60000, 50000, 30000, 24000), "current_mode": {"width": 3840, "height": 2160, "refresh": 60000}}
+    switched = []
+
+    async def screen():
+        return state
+
+    async def set_mode(name, mode):
+        switched.append(mode["refresh"])
+        state["current_mode"] = dict(mode)
+    core.sway.screen, core.sway.set_mode = screen, set_mode
+    core.home_mode = dict(state["current_mode"])
+    film = {"playing": True, "fps": 24.0, "rate": 1, "height": 2160, "wide": True, "long": True}
+
+    def looks(video, times):
+        core.video = video
+        for _ in range(times):
+            go(core.match_video())
+
+    looks({**film, "wide": False}, 8)                        # a preview in a corner of YouTube
+    looks({**film, "long": False}, 8)                        # an advert before the film
+    assert switched == []
+    looks(film, 3)
+    assert switched == []                                    # not yet: the rate must hold for four looks
+    looks(film, 1)
+    assert switched == [24000]
+    looks(film, 6)
+    assert switched == [24000]                               # and then it stays
+
+    core.store.settings["match_refresh"] = "exact"           # "Always exact": quicker, adverts included
+    looks({**film, "fps": 50.0, "long": False}, 2)
+    assert switched == [24000, 50000]
+    looks({**film, "fps": 30.0, "wide": False}, 4)
+    assert switched == [24000, 50000]                        # but still never for a preview
+    looks({"playing": True, "fps": 30.0, "rate": 1}, 2)      # an older page that doesn't say: as before
+    assert switched == [24000, 50000, 60000]
