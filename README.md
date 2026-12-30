@@ -42,8 +42,11 @@ want to keep before you start.
 
 ## 4K at 120 Hz
 
-- **DisplayPort on the PC** (such as the Gigabyte B850 AORUS Elite WIFI7): use an
-  active DisplayPort 1.4 to HDMI 2.1 adapter into the TV.
+- **HDMI on the PC:** use it if the PC has one. It is the most reliable.
+- **DisplayPort on the PC** (such as the Gigabyte B850 AORUS Elite WIFI7): an active
+  DisplayPort 1.4 to HDMI 2.1 adapter into the TV can work, but on one test PC the TV
+  lost the picture at every start until the cable was replugged. A plain HDMI cable
+  fixed it.
 - **HDMI on an AMD PC**: needs Linux 7.4 or newer to work without extra settings.
   Nokaze Soirée gets it when Fedora ships it.
 - On the TV, switch on the HDMI port's high-bandwidth mode. Samsung calls it
