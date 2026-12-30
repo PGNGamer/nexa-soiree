@@ -92,7 +92,7 @@ fc-cache -f || true
 
 # --- Services ---------------------------------------------------------------
 systemctl set-default graphical.target
-systemctl enable nokaze-session.service nokaze-rename.service nokaze-boot-check.service nokaze-boot-retry.timer nokaze-update.timer \
+systemctl enable nokaze-session.service nokaze-rename.service nokaze-boot-menu.service nokaze-boot-check.service nokaze-boot-retry.timer nokaze-update.timer \
     NetworkManager.service bluetooth.service
 systemctl --global enable nokaze-apps-update.timer pipewire.socket pipewire-pulse.socket wireplumber.service
 # Not needed on a TV. bootc's own updater restarts without asking, so ours replaces it.
@@ -120,7 +120,7 @@ for tool in sway swaybg swaynag chromium-browser wtype playerctl wpctl cec-ctl i
     command -v "$tool"
 done
 visudo -cf /etc/sudoers.d/nokaze
-systemd-analyze verify /usr/lib/systemd/system/nokaze-{session,rename,boot-check,boot-retry,update}.service
+systemd-analyze verify /usr/lib/systemd/system/nokaze-{session,rename,boot-menu,boot-check,boot-retry,update}.service
 
 dnf clean all
 rm -rf /var/cache/* /var/log/* /var/lib/dnf /run/* 2>/dev/null || true

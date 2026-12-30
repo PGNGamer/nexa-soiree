@@ -1,0 +1,23 @@
+#!/bin/bash
+# Start straight into the logo. Without this, the PC shows a text menu for a
+# second and a "Booting" line first. Holding Esc while it starts still shows the menu.
+set -euo pipefail
+folder=${BOOT_MENU_DIR:-/boot/grub2}
+want='# Written by Soiree. Hold Esc while the PC starts to see the menu.
+set timeout_style=hidden
+set timeout=1'
+[ -f "$folder/grub.cfg" ] || exit 0
+[ "$(cat "$folder/custom.cfg" 2>/dev/null)" != "$want" ] || exit 0
+if ! grep -q 'custom\.cfg' "$folder/grub.cfg"; then
+    echo "This PC's startup menu has no place for our setting, so it stays visible."
+    exit 0
+fi
+if ! touch "$folder/.writable" 2>/dev/null; then
+    mount -o remount,rw /boot
+fi
+rm -f "$folder/.writable"
+# Written whole and then renamed, so a power cut can't leave half a file
+printf '%s\n' "$want" > "$folder/custom.cfg.new"
+sync "$folder/custom.cfg.new"
+mv "$folder/custom.cfg.new" "$folder/custom.cfg"
+echo "The startup menu is now hidden."

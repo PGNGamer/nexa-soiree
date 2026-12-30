@@ -72,7 +72,8 @@ look() {   # look inside the installed disk without starting it
     sudo mount -o ro /dev/nbd0p1 "$work/esp"; sudo mount -o ro,noload /dev/nbd0p2 "$work/boot"; sudo mount -o ro,noload /dev/nbd0p3 "$work/root"
     echo "== partitions"; lsblk -f /dev/nbd0
     echo "== startup files"; sudo find "$work/esp" -type f | sed "s|$work||"; sudo find "$work/boot" -maxdepth 3 | sed "s|$work||" | head -40
-    echo "== startup menu"; sudo cat "$work"/boot/loader*/entries/*.conf || true; sudo cat "$work/boot/grub2/grub.cfg" 2>/dev/null | head -20 || true
+    echo "== startup menu"; sudo cat "$work"/boot/loader*/entries/*.conf || true; sudo grep -n "timeout\|custom.cfg" "$work/boot/grub2/grub.cfg" || true
+    echo "== startup menu setting"; sudo cat "$work/boot/grub2/custom.cfg" 2>/dev/null || echo "none"
     echo "== start mode"; sudo sh -c "ls -l $work/root/ostree/deploy/*/deploy/*/etc/systemd/system/default.target" | sed "s/.*default.target -> //" || true
     echo "== folders"; sudo sh -c "ls -la $work/root/ostree/deploy/*/var/home $work/root/ostree/deploy/*/var/lib | grep -i 'nexa\|nokaze'" || true
     echo "== users"; sudo sh -c "tail -n 4 $work/root/ostree/deploy/*/deploy/*/etc/passwd; grep -h 'nexa\|nokaze' $work/root/ostree/deploy/*/deploy/*/etc/group" | sed "s|$work||" || true
@@ -89,6 +90,16 @@ for t in 4 4 6 10 20 40 40; do sleep $t; n=$((${n:-0} + t)); picture "installed-
 kill -9 $qemu; wait $qemu 2>/dev/null || true
 if [ "$(convert "$out/installed-start-124s.png" -format '%[fx:mean*1000>5]' info:)" = 1 ]; then
     echo "INSTALL: the installed disk shows a picture"
+    # Start once more: by now the text menu should be hidden.
+    rm -f "$work/qmp"
+    qemu-system-x86_64 "${common[@]}" -serial "file:$out/second-serial.txt" & qemu=$!
+    sleep 45; picture second-start-45s; kill -9 $qemu; wait $qemu 2>/dev/null || true
+    if grep -a -q "GRUB version\|Booting \`" "$out/second-serial.txt"; then
+        echo "MENU: STILL SHOWN on the second start"
+    else
+        echo "MENU: hidden on the second start"
+    fi
+    echo "::group::second start, text output"; sed 's/\x1b\[[0-9;?]*[A-Za-z]/ /g' "$out/second-serial.txt" | tr -s ' \n' | head -c 1500; echo; echo "::endgroup::"
     if [ -n "${UPDATE_TEST:-}" ]; then
         # Leave it alone from ten to four at night and see if it updates itself.
         # The clock is only ever moved within today, so secure connections work.

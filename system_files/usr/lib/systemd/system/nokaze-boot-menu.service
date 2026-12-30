@@ -1,0 +1,11 @@
+[Unit]
+Description=Hide the text menu at startup
+After=local-fs.target
+ConditionPathExists=/boot/grub2/grub.cfg
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/nokaze/nokaze-boot-menu
+
+[Install]
+WantedBy=multi-user.target

@@ -746,3 +746,18 @@ def test_a_remote_that_forgot_the_pc_is_paired_afresh():
     p = Pairing(MAC)
     p.read("Failed to pair: org.bluez.Error.AlreadyExists", 1.0)
     assert p.read("Connection successful", 3.0) == [] and p.paired
+
+
+def test_startup_menu_is_hidden_safely(tmp_path):
+    import subprocess
+    script = Path(art.__file__).parents[3] / "libexec/nokaze/nokaze-boot-menu"
+    run = lambda: subprocess.run(["bash", script], check=True, capture_output=True, text=True,
+                                 env={**os.environ, "BOOT_MENU_DIR": str(tmp_path)}).stdout
+    assert run() == ""                                          # no menu file: not this kind of PC
+    (tmp_path / "grub.cfg").write_text("set timeout=1\nblscfg\n")
+    assert "stays visible" in run() and not (tmp_path / "custom.cfg").exists()
+    (tmp_path / "grub.cfg").write_text("set timeout=1\nif [ -f $prefix/custom.cfg ]; then\n  source $prefix/custom.cfg\nfi\n")
+    assert "now hidden" in run()
+    text = (tmp_path / "custom.cfg").read_text()
+    assert "timeout_style=hidden" in text and "timeout=1" in text
+    assert run() == "" and sorted(p.name for p in tmp_path.iterdir()) == ["custom.cfg", "grub.cfg"]
