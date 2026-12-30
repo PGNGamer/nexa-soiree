@@ -1,0 +1,38 @@
+name: Build the Raspberry Pi image
+
+# Makes the Soirée image for a Raspberry Pi 5 from Raspberry Pi OS Lite, on an
+# ARM computer, and checks that its home screen opens. Started by hand for now.
+on:
+  workflow_dispatch:
+    inputs:
+      keep:
+        description: Save the image so it can be downloaded and flashed
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  image:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Which apps have an ARM version
+        run: python3 ci/arm-apps.py
+      - name: Build the image and open its home screen
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq parted e2fsprogs xz-utils gpg curl
+          df -h / | tail -1
+          sudo SOIREE_VERSION="$(tr -d '[:space:]' < VERSION).pi$GITHUB_RUN_NUMBER" \
+            bash pi/build-image.sh "$PWD/out" ${{ inputs.keep && 'compress' || '' }}
+      - name: Save the image
+        if: inputs.keep
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: soiree-pi5
+          path: out/soiree-pi5.img.xz*
+          compression-level: 0
+          retention-days: 7

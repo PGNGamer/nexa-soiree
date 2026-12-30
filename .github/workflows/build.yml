@@ -3,7 +3,7 @@ name: Build Nokaze Soirée
 on:
   push:
     branches: [main]
-    paths-ignore: ["**.md", "ci/**", ".github/workflows/try-installer.yml"]
+    paths-ignore: ["**.md", "ci/**", "pi/**", ".github/workflows/try-installer.yml", ".github/workflows/pi.yml", ".github/workflows/check-logos.yml"]
   schedule:
     - cron: "20 9 * * *"      # every night, to pick up Fedora security fixes
   workflow_dispatch:

@@ -1159,3 +1159,29 @@ def test_the_screen_rate_only_follows_what_is_being_watched(tmp_path, monkeypatc
     assert switched == [24000, 50000]                        # but still never for a preview
     looks({"playing": True, "fps": 30.0, "rate": 1}, 2)      # an older page that doesn't say: as before
     assert switched == [24000, 50000, 60000]
+
+
+def test_one_core_serves_the_pc_and_the_raspberry_pi(tmp_path, monkeypatch):
+    """The Pi image differs in a small settings file, not in a second copy of Soirée."""
+    from nokaze_tv import core as c
+    root = Path(__file__).parent.parent
+    pi = json.loads((root / "pi/files/etc/nokaze/platform.json").read_text())
+    monkeypatch.setattr(c.system, "run", lambda *a, **k: asyncio.sleep(0, (0, "")))
+    box = c.Core(tmp_path / "d", tmp_path / "c", {k: pi[k] for k in ("web_command", "web_data", "built_in")})
+    assert box.web_command == ["google-chrome-stable"] and "~" not in str(box.web_data)
+
+    async def scene():
+        box.installed = await c.system.installed_apps() | box.built_in
+    go(scene())
+    netflix = box.app("netflix")
+    assert box.package(netflix) in box.installed            # the web player came with the system: nothing to install
+    args = box.web_args(netflix, 9000)
+    assert f"--app={netflix['url']}" in args and "--kiosk" in args
+
+    # An app with no ARM version is not offered on a Pi, and everything is offered on a PC.
+    everything = json.loads((Path(art.__file__).parent / "apps.json").read_text())
+    pc = c.Core(tmp_path / "d2", tmp_path / "c2", {"machine": "x86_64"})
+    arm = c.Core(tmp_path / "d3", tmp_path / "c3", {"machine": "aarch64"})
+    assert len(pc.catalog) == len(everything)
+    assert {a["id"] for a in everything} - {a["id"] for a in arm.catalog} == {a["id"] for a in everything if "aarch64" not in a.get("only", ["aarch64"])}
+    assert all(a["kind"] != "web" for a in everything if a.get("only"))     # websites run anywhere

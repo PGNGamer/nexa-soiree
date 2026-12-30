@@ -1,0 +1,12 @@
+#!/bin/bash
+# The few system jobs Soirée may ask for, on the Raspberry Pi image.
+# The PC image has its own file of this name. Updates for the Pi image are not
+# built yet, so "status" says there is nothing to report.
+set -u
+case "${1:-}" in
+    status)   exit 1 ;;                 # no update system yet: Settings shows the version as unknown
+    update|rollback) echo "The Raspberry Pi image can't update itself yet." >&2; exit 1 ;;
+    healthy)  mkdir -p /var/lib/nokaze && date -u +%FT%TZ > /var/lib/nokaze/good ;;
+    memory)   awk '/MemTotal/ {printf "Memory: %.1f GB\n", $2 / 1048576}' /proc/meminfo ;;
+    *) echo "Unknown request" >&2; exit 2 ;;
+esac

@@ -1,0 +1,7 @@
+{
+  "board": "Raspberry Pi 5",
+  "shell_browser": ["google-chrome-stable"],
+  "web_command": ["google-chrome-stable"],
+  "web_data": "~/.local/share/nokaze/web",
+  "built_in": ["com.google.Chrome"]
+}

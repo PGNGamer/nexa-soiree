@@ -70,12 +70,18 @@ class Core:
                                  lambda: self.store.data.get("buttons", {}))
         # How to start each kind of app. Tests replace these.
         self.web_command = config.get("web_command", ["flatpak", "run", CHROME])
-        self.web_data = Path(config.get("web_data", Path.home() / f".var/app/{CHROME}/nokaze"))
+        self.web_data = Path(config.get("web_data", Path.home() / f".var/app/{CHROME}/nokaze")).expanduser()
+        # Packages that came with the system, so they are never installed or listed as missing.
+        # The Raspberry Pi image has the web player this way.
+        self.built_in = set(config.get("built_in", []))
         self.native_command = config.get("native_command", lambda app: [
             "flatpak", "run", *[f"--env={e}" for e in app.get("hdr_env", []) if self.wants_hdr(app)], app["flatpak"]])
         self.shell_command = config.get("shell_command")
         self.product = json.loads((HERE / "product.json").read_text())
-        self.catalog = json.loads((HERE / "apps.json").read_text())
+        # An app with no version for this kind of processor is left out of the store.
+        self.machine = config.get("machine") or os.uname().machine
+        self.catalog = [a for a in json.loads((HERE / "apps.json").read_text())
+                        if self.machine in a.get("only", [self.machine])]
 
         self.tv_clients: set = set()
         self.phones: dict = {}
@@ -546,7 +552,7 @@ class Core:
             ok = await system.install_app(package, progress)
         finally:
             self.jobs.pop(package, None)
-        self.installed = await system.installed_apps()
+        self.installed = await system.installed_apps() | self.built_in
         self.spawn(self.new_icons())
         await self.push()
         await self.toast(f"{name} is ready." if ok else
@@ -759,7 +765,7 @@ class Core:
         self.sink = sink.make_sink(self.sway)
         # A paired remote or controller can only come back if Bluetooth is switched on
         self.spawn(system.run("bluetoothctl", "power", "on", timeout=10))
-        self.installed = await system.installed_apps()
+        self.installed = await system.installed_apps() | self.built_in
         self.net = await system.network()
         await self.listen_buttons()
         loops = [self.loop_windows, self.loop_video, self.loop_time, self.loop_slow, self.loop_update, self.loop_steam,
@@ -1053,7 +1059,7 @@ class Core:
         if app["kind"] != "web" and app["flatpak"] in self.installed:
             if not await system.remove_app(app["flatpak"]):
                 raise Refused(f"{app['name']} couldn't be uninstalled. Try again.")
-            self.installed = await system.installed_apps()
+            self.installed = await system.installed_apps() | self.built_in
         if app.get("custom"):
             self.icons.forget(app["id"])
             self.store.data["custom_apps"] = [c for c in self.store.data["custom_apps"] if c["id"] != app["id"]]
