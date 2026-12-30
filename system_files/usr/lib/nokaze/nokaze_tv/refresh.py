@@ -22,14 +22,18 @@ def fits(refresh_hz: float, fps: float, tolerance: float) -> bool:
     return n >= 1 and abs(ratio - n) / n <= tolerance
 
 
-def choose_mode(modes: list[dict], current: dict, fps: float, exact: bool = False) -> dict | None:
+def choose_mode(modes: list[dict], current: dict, fps: float, exact: bool = False,
+                ceiling: int | None = None) -> dict | None:
     """Return the mode to switch to, or None to leave the screen alone.
 
     Switching makes most TVs go black for a second or two, so the current mode
     is kept whenever it already fits. `exact` also fixes the tiny 24/23.976 gap.
+    `ceiling` is the fastest rate known to work (in thousandths of a hertz). A TV
+    can list faster ones that the cable can't carry, so those are left alone.
     """
     hz = lambda m: m["refresh"] / 1000
-    same = [m for m in modes if m["width"] == current["width"] and m["height"] == current["height"]]
+    same = [m for m in modes if m["width"] == current["width"] and m["height"] == current["height"]
+            and (ceiling is None or m["refresh"] <= ceiling * 1.001)]
     if fits(hz(current), fps, EXACT if exact else CLOSE):
         return None
     for tolerance in (EXACT, CLOSE):

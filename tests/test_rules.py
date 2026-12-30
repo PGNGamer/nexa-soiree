@@ -699,3 +699,34 @@ def test_button_choices_are_saved_and_used(tmp_path, monkeypatch):
     core.front = "app"
     go(core.action("captions"))
     assert keys == ["c"]
+
+
+def test_film_rate_never_goes_above_what_works():
+    tv = modes(60000, 120000, 24000)
+    assert refresh.choose_mode(tv, tv[0], 24, ceiling=60000)["refresh"] == 24000      # not the untried 120
+    assert refresh.choose_mode(modes(60000, 120000), modes(60000)[0], 24, ceiling=60000) is None
+    assert refresh.choose_mode(tv, tv[0], 24)["refresh"] == 120000                    # no limit known
+
+
+def test_start_keeps_the_screens_own_mode(tmp_path, monkeypatch):
+    """A TV can list 4K at 120 Hz on a port or cable that can't carry it."""
+    core, ran = make_core(tmp_path, monkeypatch)
+    own = {"width": 3840, "height": 2160, "refresh": 60000}
+    screen = {"name": "HDMI-A-1", "active": True, "current_mode": dict(own), "scale": 2.0,
+              "modes": modes(60000, 120000) + modes(60000, w=1920, h=1080)}
+    sets = []
+
+    async def get(): return screen
+    async def set_mode(name, mode): sets.append(mode["refresh"]); screen["current_mode"] = dict(mode)
+    async def nothing(*a, **k): return None
+    core.sway.screen, core.sway.set_mode, core.use_hdr = get, set_mode, nothing
+    go(core.home_screen_mode(force=False))
+    assert sets == [] and core.home_mode == own
+    # a film switched the rate; coming home goes back to the screen's own mode, not the fastest
+    screen["current_mode"]["refresh"] = 24000
+    go(core.home_screen_mode())
+    assert sets == [60000]
+    # the owner picked 120 Hz in Settings and kept it
+    core.store.settings["screen_mode"] = {"width": 3840, "height": 2160, "refresh": 120000}
+    go(core.home_screen_mode())
+    assert sets == [60000, 120000] and core.ceiling() == 120000

@@ -469,12 +469,12 @@ function wifiPage() {
 }
 
 function picturePage() {
-  const matching = [['auto', 'When it helps', 'Only switches if the video would look uneven, so the screen rarely goes black.'], ['exact', 'Always exact', 'Matches every video exactly. The screen goes black for a second when a show starts.'], ['off', 'Off', 'Stays at the TV’s fastest rate.']];
+  const matching = [['auto', 'When it helps', 'Only switches if the video would look uneven, so the screen rarely goes black.'], ['exact', 'Always exact', 'Matches every video exactly. The screen goes black for a second when a show starts.'], ['off', 'Off', 'Stays at one rate.']];
   return new List('Picture', () => [
     {label: 'Resolution', value: hz(st.screen?.chosen || st.screen?.mode || {height: 0, refresh: 0}), act: () => push(new List('Resolution', () => [
-      {label: 'Best available', value: st.screen?.chosen ? undefined : 'Now', act: () => tryMode(null)},
+      {label: 'What the TV asks for', value: st.screen?.chosen ? undefined : 'Now', act: () => tryMode(null)},
       ...(st.screen?.modes || []).map(m => ({label: hz(m), value: st.screen.chosen && JSON.stringify(st.screen.chosen) === JSON.stringify(m) ? 'Now' : undefined, act: () => tryMode(m)})),
-    ], 'If the picture disappears, wait 15 seconds and it comes back.'))},
+    ], 'Pick a faster rate here, such as 120 Hz, if your TV and cable can carry it. If the picture disappears, wait 15 seconds and it comes back.'))},
     {label: 'Match the video’s frame rate', value: matching.find(m => m[0] === st.settings.match_refresh)[1], act: () => choose('Match the video’s frame rate', matching, st.settings.match_refresh, v => set('match_refresh', v))},
     {label: 'HDR', value: st.screen?.hdr_tv || st.settings.hdr !== 'off' ? {off: 'Off', apps: 'In apps that use it', always: 'Always on'}[st.settings.hdr] : 'Not offered by this TV', note: 'Brighter highlights and richer color, in apps that support it.', act: hdrPage},
     {label: 'Variable refresh rate in games', value: st.settings.vrr ? 'On' : 'Off', note: 'Smoother games on TVs with FreeSync or VRR.', act: () => set('vrr', !st.settings.vrr)},

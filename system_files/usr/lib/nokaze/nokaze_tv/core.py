@@ -93,6 +93,7 @@ class Core:
         self.last_input = time.monotonic()
         self.pointer_used = 0.0
         self.home_mode: dict | None = None
+        self.own_mode: dict[str, dict] = {}     # what each screen showed before anything was changed
         self.screen_info: dict | None = None
         self.trying: asyncio.Task | None = None
         self.specs = hardware.Specs()
@@ -532,7 +533,11 @@ class Core:
     # The screen -------------------------------------------------------------
 
     async def home_screen_mode(self, force: bool = False) -> None:
-        """Best picture the TV offers, or the one chosen in Settings."""
+        """The picture mode the screen asks for itself, or the one chosen in Settings.
+
+        A faster mode is never picked automatically: screens list modes that the
+        cable or the PC's port can't carry, and those give a black screen.
+        """
         try:
             screen = await self.sway.screen()
         except (OSError, asyncio.IncompleteReadError, asyncio.TimeoutError):
@@ -541,9 +546,11 @@ class Core:
             return
         modes = screen.get("modes") or []
         chosen = self.store.settings.get("screen_mode")
+        name, showing = screen["name"], screen.get("current_mode")
+        if showing and name not in self.own_mode:
+            self.own_mode[name] = {k: showing[k] for k in ("width", "height", "refresh")}
         mode = next((m for m in modes if chosen and all(m[k] == chosen[k] for k in ("width", "height", "refresh"))),
-                    None) or refresh.best_mode(modes)
-        name = screen["name"]
+                    None) or self.own_mode.get(name)
         if mode:
             current = screen.get("current_mode") or {}
             if force or any(mode[k] != current.get(k) for k in ("width", "height", "refresh")):
@@ -587,9 +594,13 @@ class Core:
         await self.use_hdr(self.wants_hdr(app))
         hz = self.store.data.get("app_hz", {}).get(app["id"])
         if hz and screen.get("current_mode"):
-            mode = refresh.choose_mode(screen["modes"], screen["current_mode"], float(hz))
+            mode = refresh.choose_mode(screen["modes"], screen["current_mode"], float(hz), ceiling=self.ceiling())
             if mode:
                 await self.sway.set_mode(name, mode)
+
+    def ceiling(self) -> int | None:
+        """The fastest rate known to work on this screen: the home screen's."""
+        return self.home_mode["refresh"] if self.home_mode else None
 
     # HDR ---------------------------------------------------------------------
 
@@ -689,7 +700,7 @@ class Core:
         screen = await self.sway.screen()
         if not screen or not screen.get("current_mode"):
             return
-        mode = refresh.choose_mode(screen["modes"], screen["current_mode"], fps, setting == "exact")
+        mode = refresh.choose_mode(screen["modes"], screen["current_mode"], fps, setting == "exact", self.ceiling())
         if mode:
             log.info("Video is %.3f fps, switching to %.3f Hz", fps, mode["refresh"] / 1000)
             await self.sway.set_mode(screen["name"], mode)

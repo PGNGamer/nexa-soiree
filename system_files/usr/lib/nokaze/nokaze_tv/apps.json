@@ -27,6 +27,5 @@
  {"id": "plex", "name": "Plex", "cat": "Your library", "kind": "native", "flatpak": "tv.plex.PlexHTPC", "args": [], "about": "Your Plex server, up to 4K"},
  {"id": "jellyfin", "name": "Jellyfin", "cat": "Your library", "kind": "native", "flatpak": "org.jellyfin.JellyfinDesktop", "args": ["--fullscreen", "--tv"], "about": "Your Jellyfin server"},
  {"id": "kodi", "name": "Kodi", "cat": "Your library", "kind": "native", "flatpak": "tv.kodi.Kodi", "args": ["-fs"], "about": "Films, music and photos on this PC or your network"},
- {"id": "spotify", "name": "Spotify", "cat": "Music", "kind": "native", "flatpak": "com.spotify.Client", "args": [], "about": "Music and podcasts"},
- {"id": "ytmusic", "name": "YouTube Music", "cat": "Music", "kind": "web", "url": "https://music.youtube.com/", "domains": ["music.youtube.com", "accounts.google.com"], "about": "Music, videos and radio"}
+ {"id": "spotify", "name": "Spotify", "cat": "Music", "kind": "native", "flatpak": "com.spotify.Client", "args": [], "about": "Music and podcasts"}
 ]
