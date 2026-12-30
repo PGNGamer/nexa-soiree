@@ -111,23 +111,96 @@ def is_input(name: str, info: str) -> bool:
 async def bluetooth_pair(mac: str) -> bool:
     if not re.fullmatch(r"(?:[0-9A-F]{2}:){5}[0-9A-F]{2}", mac):
         return False
-    # Some TV remotes only call out for three seconds at a time, and Bluetooth forgets
-    # a silent device after half a minute. So keep listening, and try more than once.
-    listening = asyncio.create_task(run("bluetoothctl", "--timeout", "60", "scan", "on", timeout=66))
-    try:
-        for attempt in range(4):
-            await run("bluetoothctl", "--agent", "NoInputNoOutput", "--timeout", "12", "pair", mac, timeout=16)
-            _, info = await run("bluetoothctl", "info", mac, timeout=8)
-            if "Paired: yes" in info or "Bonded: yes" in info:
-                break
-            await asyncio.sleep(1)
-        await run("bluetoothctl", "trust", mac, timeout=8)
-        if "Connected: yes" not in info:
-            await run("bluetoothctl", "--timeout", "12", "connect", mac, timeout=16)
-            _, info = await run("bluetoothctl", "info", mac, timeout=8)
-        return "Connected: yes" in info or "Paired: yes" in info
-    finally:
-        listening.cancel()
+    return await Pairing(mac).run()
+
+
+class Pairing:
+    """Pairs the way a person does it by hand in bluetoothctl.
+
+    Some TV remotes only call out for three seconds at a time, so the pairing has
+    to start the moment the remote is heard. One-off commands miss that moment.
+    """
+    HEARD = ("[NEW] Device", "RSSI:", "ManufacturerData", "Connected: yes")
+    COLORS = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]|[\x01\x02\r]")
+
+    def __init__(self, mac: str, seconds: float = 75, pause: float = 4):
+        self.mac, self.seconds, self.pause = mac, seconds, pause
+        self.asked = -100.0          # when "pair" was last sent
+        self.paired = False
+        self.problem = ""
+
+    def read(self, line: str, now: float) -> list[str]:
+        """One line of bluetoothctl's output in, the commands to type back out."""
+        line = self.COLORS.sub("", line)
+        if "Pairing successful" in line or "AlreadyExists" in line or f"{self.mac} Paired: yes" in line:
+            first, self.paired = not self.paired, True
+            return [f"trust {self.mac}", f"connect {self.mac}"] if first else []
+        if "Failed to pair" in line or "not available" in line:
+            self.problem = line.strip()
+            self.asked = now - self.pause + min(0.5, self.pause / 2)     # try again at the next sign of it
+            return []
+        if self.mac in line and any(sign in line for sign in self.HEARD) and now - self.asked >= self.pause \
+                and not self.paired and not line.lstrip().startswith(("pair", "trust", "connect")):
+            self.asked = now
+            return [f"pair {self.mac}"]
+        return []
+
+    async def run(self) -> bool:
+        import pty
+        if not shutil.which("bluetoothctl"):
+            return False
+        loop = asyncio.get_running_loop()
+        ours, theirs = pty.openpty()        # a terminal, so each line arrives as it is printed
+        lines: asyncio.Queue[str] = asyncio.Queue()
+        held = [b""]
+
+        def incoming():
+            try:
+                held[0] += os.read(ours, 4096)
+            except OSError:
+                loop.remove_reader(ours)
+                return
+            *whole, held[0] = held[0].split(b"\n")
+            for one in whole:
+                lines.put_nowait(one.decode(errors="replace"))
+
+        def type_in(command: str):
+            os.write(ours, command.encode() + b"\n")
+
+        proc = await asyncio.create_subprocess_exec(
+            "bluetoothctl", stdin=theirs, stdout=theirs, stderr=theirs, start_new_session=True,
+            env={**os.environ, "LC_ALL": "C.UTF-8", "TERM": "dumb"})
+        os.close(theirs)
+        loop.add_reader(ours, incoming)
+        try:
+            await asyncio.sleep(0.5)
+            for command in ("power on", "scan on", f"pair {self.mac}"):
+                type_in(command)
+            start = self.asked = loop.time()
+            done_at = None
+            while loop.time() - start < self.seconds and (done_at is None or loop.time() < done_at):
+                try:
+                    line = await asyncio.wait_for(lines.get(), 1)
+                except asyncio.TimeoutError:
+                    continue
+                for command in self.read(line, loop.time()):
+                    type_in(command)
+                if self.paired and done_at is None:
+                    done_at = loop.time() + 6       # time for trust and connect to go through
+            for command in ("scan off", "quit"):
+                type_in(command)
+            await asyncio.sleep(0.3)
+        except OSError:
+            pass
+        finally:
+            loop.remove_reader(ours)
+            if proc.returncode is None:
+                proc.kill()
+            await proc.wait()
+            os.close(ours)
+        if not self.paired:
+            log.info("Pairing %s did not finish. Last problem: %s", self.mac, self.problem or "it was never heard")
+        return self.paired
 
 
 # Apps ----------------------------------------------------------------------

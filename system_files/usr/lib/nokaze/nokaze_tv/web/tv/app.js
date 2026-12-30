@@ -429,7 +429,7 @@ function controllersPage() {
     ...st.controllers.map(c => ({label: c.name, value: c.kind === 'remote' ? 'TV remote' : 'Controller'})),
     {label: busy ? 'Searching, about 15 seconds' : 'Pair a Bluetooth controller or remote', gap: !!st.controllers.length, off: busy, note: 'Controller: hold its pairing button until the light blinks fast. Hisense remote: hold Back and Home for 5 seconds, or Menu on some models.',
       act: async () => { busy = true; draw(); try { found = await go('find_controllers'); } finally { busy = false; draw(); } }},
-    ...(found || []).filter(f => !f.connected).map(f => ({label: f.name, value: 'Connect', act: async () => { toast(`Connecting to ${f.name}. Keep it in pairing mode: on a Hisense remote, hold Menu again each time the light stops.`); await go('pair_controller', {mac: f.mac}); toast(`${f.name} connected.`); found = null; draw(); }})),
+    ...(found || []).filter(f => !f.connected).map(f => ({label: f.name, value: 'Connect', act: async () => { toast(`Connecting to ${f.name}. Keep it in pairing mode: on a Hisense remote, hold Menu again each time the light stops.`); await go('pair_controller', {mac: f.mac}); toast(`${f.name} is paired.`); found = null; draw(); }})),
     found && !found.length && {label: 'Nothing found', off: true},
     {label: 'Using your TV’s remote', gap: true, note: 'The TV needs HDMI-CEC switched on (Samsung calls it Anynet+), and the PC needs an adapter that carries it. Hold Back, or press it three times, to come home.', always: true},
   ]);

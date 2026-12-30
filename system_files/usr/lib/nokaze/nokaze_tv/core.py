@@ -1287,7 +1287,7 @@ class Core:
 
     async def op_pair_controller(self, a):
         if not await system.bluetooth_pair(str(a["mac"])):
-            raise Refused("It didn't connect. Put it in pairing mode again, keep it close, then try again.")
+            raise Refused("It didn't pair. Put it in pairing mode again, keep it close, then try again.")
 
     async def op_phone_code(self, a):
         address = phone.lan_address()

@@ -1,5 +1,7 @@
 """Rules that must hold: refresh rates, parental controls, buttons, pairing, storage."""
+import asyncio
 import json
+import os
 import sys
 from datetime import datetime
 from pathlib import Path
@@ -555,20 +557,53 @@ def test_finds_remotes_when_searching():
     assert not system.is_input("Kitchen Speaker", "Icon: audio-card")
 
 
-def test_pairing_keeps_trying(monkeypatch):
-    from nokaze_tv import system
-    ran, tries = [], [0]
+MAC = "54:03:84:10:96:3D"
 
-    async def run(*cmd, **kw):
-        ran.append(" ".join(cmd))
-        if "pair" in cmd:
-            tries[0] += 1
-        if "info" in cmd:
-            return 0, "Paired: yes\nConnected: yes" if tries[0] >= 3 else "Paired: no"
-        return 0, ""
-    monkeypatch.setattr(system, "run", run)
-    assert go(system.bluetooth_pair("AA:BB:CC:DD:EE:FF"))
-    assert tries[0] == 3 and any("scan on" in c for c in ran) and "bluetoothctl trust AA:BB:CC:DD:EE:FF" in ran
+
+def test_pairing_starts_when_the_remote_is_heard():
+    from nokaze_tv.system import Pairing
+    p = Pairing(MAC)
+    p.asked = 0.0                                     # "pair" was typed at the start
+    assert p.read(f"[CHG] Device {MAC} RSSI: 0xffffffc0 (-64)", 1.0) == []         # too soon to ask again
+    assert p.read("Failed to pair: org.bluez.Error.ConnectionAttemptFailed", 2.0) == []
+    assert p.read("[CHG] Device AA:AA:AA:AA:AA:AA RSSI: 0xffffffb0 (-80)", 3.0) == []   # somebody else's
+    assert p.read(f"\x1b[0;93m[CHG]\x1b[0m Device {MAC} RSSI: 0xffffffc0 (-64)", 3.0) == [f"pair {MAC}"]
+    assert p.read(f"pair {MAC}", 3.1) == []            # our own typing, echoed back
+    assert p.read(f"[CHG] Device {MAC} Paired: yes", 5.0) == [f"trust {MAC}", f"connect {MAC}"]
+    assert p.read("Pairing successful", 5.1) == [] and p.paired
+    assert p.read(f"[CHG] Device {MAC} RSSI: 0xffffffc0 (-64)", 20.0) == []         # nothing more to do
+
+
+def test_pairing_through_a_pretend_bluetooth_tool(tmp_path, monkeypatch):
+    """The real thing, typing into a terminal, with a stand-in for bluetoothctl."""
+    from nokaze_tv import system
+    tool = tmp_path / "bluetoothctl"
+    tool.write_text(f"""#!/bin/bash
+[ $# -gt 0 ] && exit 0
+echo "Agent registered"
+tries=0
+while read -r line; do
+  echo "$line" >> {tmp_path}/typed
+  case "$line" in
+    "scan on") echo "Discovery started"; echo "[NEW] Device AA:AA:AA:AA:AA:AA Speaker" ;;
+    pair*) tries=$((tries+1))
+       if [ $tries -lt 3 ]; then echo "Failed to pair: org.bluez.Error.ConnectionAttemptFailed"; (sleep 0.4; echo "[CHG] Device {MAC} RSSI: 0xffffffc0 (-64)") &
+       else echo "[CHG] Device {MAC} Paired: yes"; echo "Pairing successful"; fi ;;
+    quit) exit 0 ;;
+  esac
+done
+""")
+    tool.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tmp_path}:" + os.environ["PATH"])
+    p = system.Pairing(MAC, seconds=20, pause=0.2)
+    assert go(p.run())
+    typed = (tmp_path / "typed").read_text().split("\n")
+    assert typed.count(f"pair {MAC}") == 3 and f"trust {MAC}" in typed and f"connect {MAC}" in typed
+    assert typed[-2] == "quit"
+    # and one that is never heard gives up
+    (tmp_path / "typed").unlink()
+    tool.write_text("#!/bin/bash\nwhile read -r line; do [ \"$line\" = quit ] && exit 0; done\n")
+    assert not go(system.Pairing(MAC, seconds=2).run())
     assert not go(system.bluetooth_pair("nonsense; rm -rf"))
 
 
