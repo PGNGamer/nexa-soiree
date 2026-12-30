@@ -111,11 +111,23 @@ def is_input(name: str, info: str) -> bool:
 async def bluetooth_pair(mac: str) -> bool:
     if not re.fullmatch(r"(?:[0-9A-F]{2}:){5}[0-9A-F]{2}", mac):
         return False
-    await run("bluetoothctl", "--timeout", "20", "pair", mac, timeout=26)
-    await run("bluetoothctl", "trust", mac, timeout=8)
-    code, out = await run("bluetoothctl", "--timeout", "15", "connect", mac, timeout=20)
-    _, info = await run("bluetoothctl", "info", mac, timeout=8)
-    return "Connected: yes" in info
+    # Some TV remotes only call out for three seconds at a time, and Bluetooth forgets
+    # a silent device after half a minute. So keep listening, and try more than once.
+    listening = asyncio.create_task(run("bluetoothctl", "--timeout", "60", "scan", "on", timeout=66))
+    try:
+        for attempt in range(4):
+            await run("bluetoothctl", "--agent", "NoInputNoOutput", "--timeout", "12", "pair", mac, timeout=16)
+            _, info = await run("bluetoothctl", "info", mac, timeout=8)
+            if "Paired: yes" in info or "Bonded: yes" in info:
+                break
+            await asyncio.sleep(1)
+        await run("bluetoothctl", "trust", mac, timeout=8)
+        if "Connected: yes" not in info:
+            await run("bluetoothctl", "--timeout", "12", "connect", mac, timeout=16)
+            _, info = await run("bluetoothctl", "info", mac, timeout=8)
+        return "Connected: yes" in info or "Paired: yes" in info
+    finally:
+        listening.cancel()
 
 
 # Apps ----------------------------------------------------------------------

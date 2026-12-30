@@ -553,3 +553,20 @@ def test_finds_remotes_when_searching():
     assert system.is_input("Hisense RC", "")
     assert system.is_input("x", "Appearance: 0x0180")
     assert not system.is_input("Kitchen Speaker", "Icon: audio-card")
+
+
+def test_pairing_keeps_trying(monkeypatch):
+    from nokaze_tv import system
+    ran, tries = [], [0]
+
+    async def run(*cmd, **kw):
+        ran.append(" ".join(cmd))
+        if "pair" in cmd:
+            tries[0] += 1
+        if "info" in cmd:
+            return 0, "Paired: yes\nConnected: yes" if tries[0] >= 3 else "Paired: no"
+        return 0, ""
+    monkeypatch.setattr(system, "run", run)
+    assert go(system.bluetooth_pair("AA:BB:CC:DD:EE:FF"))
+    assert tries[0] == 3 and any("scan on" in c for c in ran) and "bluetoothctl trust AA:BB:CC:DD:EE:FF" in ran
+    assert not go(system.bluetooth_pair("nonsense; rm -rf"))
