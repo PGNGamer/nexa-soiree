@@ -1,8 +1,8 @@
 #!/bin/bash
 # Starts something in a virtual PC, takes pictures of its screen, and for a
 # disk image also collects the system log afterwards.
-#   ci/boot-test.sh disk nexa.qcow2 shots/
-#   ci/boot-test.sh iso  nexa.iso   shots/
+#   ci/boot-test.sh disk nokaze.qcow2 shots/
+#   ci/boot-test.sh iso  nokaze.iso   shots/
 set -euo pipefail
 kind=$1 file=$(realpath "$2") out=$(realpath -m "$3")
 mkdir -p "$out"
@@ -77,7 +77,7 @@ if [ "$kind" = disk ]; then
     sudo umount "$work/root"; sudo qemu-nbd -d /dev/nbd0
     grep -q "efi: EFI v" "$out/journal.txt" && echo "UEFI: yes" || { echo "UEFI: NO"; exit 1; }
     # Soirée says this itself, 20 seconds after its home screen has loaded
-    grep -q "COMMAND=.*nexa-system healthy" "$out/journal.txt" && echo "HOME SCREEN: opened" || { echo "HOME SCREEN: did not open"; exit 1; }
+    grep -q "COMMAND=.*nokaze-system healthy" "$out/journal.txt" && echo "HOME SCREEN: opened" || { echo "HOME SCREEN: did not open"; exit 1; }
 else
     kill $qemu || true
 fi

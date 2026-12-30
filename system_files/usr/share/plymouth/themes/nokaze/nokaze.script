@@ -1,0 +1,91 @@
+# Nokaze boot screen: the logo fades in on black with a thin progress line below.
+# The home screen opens on the same picture, so start-up looks like one step.
+
+Window.SetBackgroundTopColor(0, 0, 0);
+Window.SetBackgroundBottomColor(0, 0, 0);
+
+source = Image("logo.png");
+white = Image("white.png");
+blue = Image("blue.png");
+logo.sprite = Sprite();
+logo.sprite.SetOpacity(0);
+bar.track = Sprite();
+bar.track.SetOpacity(0);
+bar.fill = Sprite();
+w = 0;
+h = 0;
+
+# The real graphics driver starts a moment after the boot screen and often
+# changes the resolution, so measure again whenever the size is different.
+fun layout() {
+    global.w = Window.GetWidth();
+    global.h = Window.GetHeight();
+    global.left = Window.GetX();
+    global.above = Window.GetY();
+    height = Math.Int(h * 0.20);
+    width = Math.Int(height * source.GetWidth() / source.GetHeight());
+    logo.sprite.SetImage(source.Scale(width, height));
+    logo.sprite.SetPosition(left + Math.Int((w - width) / 2), above + Math.Int((h - height) / 2), 10);
+    bar.width = width;
+    bar.height = Math.Int(h / 360);
+    if (bar.height < 2) bar.height = 2;
+    x = left + Math.Int((w - width) / 2);
+    y = above + Math.Int(h * 0.70);
+    bar.track.SetImage(white.Scale(width, bar.height));
+    bar.track.SetPosition(x, y, 10);
+    bar.fill.SetPosition(x, y, 11);
+    global.drawn = 0;
+}
+
+ticks = 0;
+progress = 0;
+drawn = 0;
+
+layout();
+
+fun refresh() {
+    if (Window.GetWidth() != w || Window.GetHeight() != h) layout();
+    global.ticks++;
+    seen = ticks / 30;
+    if (seen > 1) seen = 1;
+    logo.sprite.SetOpacity(seen);
+    if (ticks > 60) bar.track.SetOpacity(0.16);
+
+    width = Math.Int(bar.width * progress);
+    if (ticks > 60 && width > drawn) {
+        # Ease towards the real figure so the line never jumps.
+        step = Math.Int((width - drawn) / 12);
+        if (step < 1) step = 1;
+        global.drawn += step;
+        bar.fill.SetImage(blue.Scale(drawn, bar.height));
+    }
+}
+Plymouth.SetRefreshFunction(refresh);
+
+fun boot_progress(duration, amount) {
+    global.progress = amount;
+}
+if (Plymouth.GetMode() == "boot") Plymouth.SetBootProgressFunction(boot_progress);
+
+fun updates_progress(amount) {
+    global.progress = amount / 100;
+}
+Plymouth.SetSystemUpdateFunction(updates_progress);
+
+# Only used if the disk was encrypted during installation.
+prompt.sprite = Sprite();
+fun line(text) {
+    image = Image.Text(text, 1, 1, 1, 1, "Sans " + Math.Int(h / 60));
+    prompt.sprite.SetImage(image);
+    prompt.sprite.SetPosition(left + Math.Int((w - image.GetWidth()) / 2), above + Math.Int(h * 0.78), 12);
+}
+fun password(text, count) {
+    dots = "";
+    for (i = 0; i < count; i++) dots += "* ";
+    line("Disk password:  " + dots);
+}
+Plymouth.SetDisplayPasswordFunction(password);
+fun message(text) { line(text); }
+Plymouth.SetMessageFunction(message);
+fun normal() { prompt.sprite.SetImage(Image.Text("", 1, 1, 1)); }
+Plymouth.SetDisplayNormalFunction(normal);

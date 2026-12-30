@@ -1,0 +1,11 @@
+[Unit]
+Description=Soirée start-up check
+After=local-fs.target ostree-remount.service
+Before=nokaze-session.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/nokaze/nokaze-boot-check
+
+[Install]
+WantedBy=multi-user.target

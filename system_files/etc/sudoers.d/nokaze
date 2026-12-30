@@ -1,0 +1,1 @@
+nokaze ALL=(root) NOPASSWD: /usr/libexec/nokaze/nokaze-system status, /usr/libexec/nokaze/nokaze-system update, /usr/libexec/nokaze/nokaze-system rollback, /usr/libexec/nokaze/nokaze-system healthy, /usr/libexec/nokaze/nokaze-system memory

@@ -1,0 +1,39 @@
+#!/bin/bash
+# If a new version fails to reach the home screen three times, go back to the
+# version before it. A version that has worked once is never rolled back.
+set -euo pipefail
+PATH=${NOKAZE_TEST_PATH:-}/usr/sbin:/usr/bin
+state=${NOKAZE_STATE_DIR:-/var/lib/nokaze}
+mkdir -p "$state"
+
+# "late" runs six minutes after the start. If the home screen still hasn't
+# opened, try again without waiting for somebody to notice.
+if [ "${1:-}" = late ]; then
+    [ -s "$state/tries" ] || exit 0         # removed as soon as the home screen works
+    status=$(bootc status --json)
+    previous=$(jq -r '.status.rollback.image.imageDigest // empty' <<<"$status")
+    [ -n "$previous" ] && [ "$(cat "$state/good" 2>/dev/null || true)" = "$previous" ] || exit 0
+    echo "The home screen didn't open. Restarting."
+    exec systemctl --no-block reboot
+fi
+
+status=$(bootc status --json)
+current=$(jq -r '.status.booted.image.imageDigest // empty' <<<"$status")
+previous=$(jq -r '.status.rollback.image.imageDigest // empty' <<<"$status")
+[ -n "$current" ] || exit 0
+[ "$(cat "$state/good" 2>/dev/null || true)" != "$current" ] || exit 0
+
+read -r seen count < <(cat "$state/tries" 2>/dev/null || echo "none 0") || true
+[ "$seen" = "$current" ] || count=0
+count=$((count + 1))
+printf '%s %s\n' "$current" "$count" > "$state/tries"
+sync -f "$state/tries"
+
+# Only ever go back to a version that is known to have worked.
+if [ "$count" -gt 3 ] && [ -n "$previous" ] && [ "$(cat "$state/good" 2>/dev/null || true)" = "$previous" ]; then
+    echo "This version didn't start three times. Going back to the previous one."
+    rm -f "$state/tries"
+    printf '%s\n' "$current" > "$state/skip"     # stops tonight's update from bringing it straight back
+    bootc rollback
+    systemctl --no-block reboot
+fi

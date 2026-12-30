@@ -1,6 +1,0 @@
-[Unit]
-Description=Try again if a new version didn't open the home screen
-
-[Service]
-Type=oneshot
-ExecStart=/usr/libexec/nexa/nexa-boot-check late

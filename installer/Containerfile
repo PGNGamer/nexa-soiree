@@ -1,4 +1,4 @@
-# The USB installer. Starts Fedora's installer and copies Nexa Soirée to the
+# The USB installer. Starts Fedora's installer and copies Nokaze Soirée to the
 # drive YOU pick on screen. It never picks or erases a drive by itself.
 ARG FEDORA=45
 FROM quay.io/fedora/fedora-bootc:${FEDORA}

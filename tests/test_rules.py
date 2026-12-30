@@ -6,8 +6,8 @@ from pathlib import Path
 
 import pytest
 
-sys.path.insert(0, str(Path(__file__).parent.parent / "system_files/usr/lib/nexa"))
-from nexa_tv import art, controls, parental, phone, refresh, store, system  # noqa: E402
+sys.path.insert(0, str(Path(__file__).parent.parent / "system_files/usr/lib/nokaze"))
+from nokaze_tv import art, controls, parental, phone, refresh, store, system  # noqa: E402
 
 
 def modes(*hz, w=3840, h=2160):
@@ -199,7 +199,7 @@ def test_art_only_accepts_tv_shaped_pictures():
 def test_logos_from_websites():
     import io
     from PIL import Image, ImageDraw
-    from nexa_tv import icons
+    from nokaze_tv import icons
     page = icons.Links()
     page.feed('<link rel="shortcut icon" href="/a.ico"><link rel="apple-touch-icon" sizes="180x180" href="/b.png">'
               '<link rel="manifest" href="/m.json"><link rel="stylesheet" href="x.css">')
@@ -233,20 +233,20 @@ def test_store_search_reads_only_safe_results():
 
 
 def test_company_name_is_not_on_any_screen():
-    """Only the logo shows. "Nexa TV" in the code is swapped for the product name."""
+    """Only the logo shows. "Nokaze TV" in the code is swapped for the product name."""
     import re
     here = Path(art.__file__).parent
-    assert "Nexa" not in json.loads((here / "product.json").read_text())["name"]
+    assert "Nokaze" not in json.loads((here / "product.json").read_text())["name"]
     for f in (here / "art").glob("*.json"):
-        assert "Nexa" not in f.read_text()
+        assert "Nokaze" not in f.read_text()
     for f in [*(here / "web").rglob("*.html"), here / "web/remote/remote.js"]:
-        assert "Nexa" not in f.read_text(), f
+        assert "Nokaze" not in f.read_text(), f
     code = re.sub(r"/\*.*?\*/", "", (here / "web/tv/app.js").read_text(), flags=re.S)
-    assert "Nexa" not in code.replace("Nexa TV", "")
+    assert "Nokaze" not in code.replace("Nokaze TV", "")
 
 
 def test_reads_hdr_from_the_tv():
-    from nexa_tv import hardware
+    from nokaze_tv import hardware
     base = bytearray(128); base[:8] = b"\x00\xff\xff\xff\xff\xff\xff\x00"; base[17] = 35; base[21:23] = bytes((121, 68))
     base[54:72] = b"\0\0\0\xfc\0" + b"TEST TV\n     "
     blocks = bytes([0xE4, 6, 0b1101, 1, 128]) + bytes([0xE3, 5, 0xE0, 0]) + bytes([0x67, 0xD8, 0x5D, 0xC4, 1, 120, 0x80, 0x63]) + bytes([0x23, 0x57, 7, 0])
@@ -260,7 +260,7 @@ def test_reads_hdr_from_the_tv():
 
 
 def test_reads_hardware_reports():
-    from nexa_tv import hardware
+    from nokaze_tv import hardware
     dimm = "Memory Device\n\tSize: 16 GB\n\tLocator: DIMM A2\n\tType: DDR5\n\tSpeed: 5600 MT/s\n\tConfigured Memory Speed: 5200 MT/s\n\tManufacturer: Unknown\n\tPart Number: ABC  \n"
     assert hardware.read_dimms("x\n" + dimm + "Memory Device\n\tSize: No Module Installed\n") == ["DIMM A2: 16 GB, DDR5, 5200 MT/s, ABC"]
     va = "VAProfileAV1Profile0 : VAEntrypointVLD\nVAProfileHEVCMain10 : VAEntrypointVLD\nVAProfileH264High : VAEntrypointEncSlice\n"
@@ -287,12 +287,12 @@ MOVIE, GAME = {"kind": "web"}, {"kind": "game"}
     (NIGHT.replace(hour=20), 7200, None, False, False, False, False),
 ])
 def test_only_restarts_when_nobody_would_notice(now, idle, app, video, installing, sound, ok):
-    from nexa_tv import updates
+    from nokaze_tv import updates
     assert (updates.why_wait(now, idle, app, video, installing, sound) is None) == ok
 
 
 def test_notices_sound(tmp_path):
-    from nexa_tv import updates
+    from nokaze_tv import updates
     (tmp_path / "a").write_text("closed\n")
     assert not updates.sound_playing(str(tmp_path / "*"))
     (tmp_path / "b").write_text("state: RUNNING\nowner_pid   : 1234\n")
@@ -302,7 +302,7 @@ def test_notices_sound(tmp_path):
 def make_core(tmp_path, monkeypatch, waiting=True):
     """A real Core with no screen. Returns it and the list of commands it ran."""
     import asyncio
-    from nexa_tv import core as c
+    from nokaze_tv import core as c
     ran = []
 
     async def run(*cmd, **kw):
@@ -342,7 +342,7 @@ async def a_few_rounds(core):
 @pytest.mark.parametrize("quiet,on,waiting,restarts", [
     (True, True, True, True), (False, True, True, False), (True, False, True, False), (True, True, False, False)])
 def test_night_update(tmp_path, monkeypatch, quiet, on, waiting, restarts):
-    from nexa_tv import core as c
+    from nokaze_tv import core as c
     core, ran = make_core(tmp_path, monkeypatch, waiting)
     core.store.settings["auto_update"] = on
     monkeypatch.setattr(c.updates, "why_wait", lambda *a: None if quiet else "busy")
@@ -368,7 +368,7 @@ def test_sleep_finishes_a_waiting_update_first(tmp_path, monkeypatch):
 
 
 def test_a_button_after_the_update_keeps_it_awake(tmp_path, monkeypatch):
-    from nexa_tv import core as c
+    from nokaze_tv import core as c
     core, ran = make_core(tmp_path, monkeypatch)
     core.store.data["after_update"] = {"at": c.time.time(), "sleep": True}
     core.tv_clients.add(1)
@@ -410,9 +410,9 @@ esac''',
     for name, text in fake.items():
         (tools / name).write_text(text)
         (tools / name).chmod(0o755)
-    folder = Path(art.__file__).parents[3] / "libexec/nexa"
-    for name in ("nexa-system", "nexa-boot-check"):
-        text = (folder / name).read_text().replace("${NEXA_TEST_PATH:-}", "").replace("PATH=/usr/sbin", f"PATH={tools}:/usr/sbin")
+    folder = Path(art.__file__).parents[3] / "libexec/nokaze"
+    for name in ("nokaze-system", "nokaze-boot-check"):
+        text = (folder / name).read_text().replace("${NOKAZE_TEST_PATH:-}", "").replace("PATH=/usr/sbin", f"PATH={tools}:/usr/sbin")
         (scripts / name).write_text(text)
 
     class PC:
@@ -421,7 +421,7 @@ esac''',
 
         def __call__(self, script, *args):
             (tmp_path / "ran").write_text("")
-            subprocess.run(["bash", scripts / script, *args], check=True, env={**os.environ, "NEXA_STATE_DIR": str(state)})
+            subprocess.run(["bash", scripts / script, *args], check=True, env={**os.environ, "NOKAZE_STATE_DIR": str(state)})
             return (tmp_path / "ran").read_text().split("\n")[:-1]
     p = PC()
     p["booted"], p["previous"], p["online"] = "old", "older", "new"
@@ -429,36 +429,127 @@ esac''',
 
 
 def test_broken_update_goes_back_and_stays_back(pc):
-    pc("nexa-system", "healthy")
-    assert pc("nexa-system", "nightly") == ["bootc upgrade"]
+    pc("nokaze-system", "healthy")
+    assert pc("nokaze-system", "nightly") == ["bootc upgrade"]
     pc["booted"], pc["previous"] = "new", "old"
     for _ in range(3):                                      # the home screen never opens
-        assert pc("nexa-boot-check") == []
-        assert pc("nexa-boot-check", "late") == ["systemctl reboot"]
-    assert pc("nexa-boot-check") == ["bootc rollback", "systemctl reboot"]
+        assert pc("nokaze-boot-check") == []
+        assert pc("nokaze-boot-check", "late") == ["systemctl reboot"]
+    assert pc("nokaze-boot-check") == ["bootc rollback", "systemctl reboot"]
     pc["booted"], pc["previous"] = "old", "new"
-    assert pc("nexa-boot-check") == [] and pc("nexa-boot-check", "late") == []
-    assert pc("nexa-system", "nightly") == []               # not the broken one again
+    assert pc("nokaze-boot-check") == [] and pc("nokaze-boot-check", "late") == []
+    assert pc("nokaze-system", "nightly") == []               # not the broken one again
     pc["online"] = "newer"
-    assert pc("nexa-system", "nightly") == ["bootc upgrade"] and pc.saved("skip") is None
+    assert pc("nokaze-system", "nightly") == ["bootc upgrade"] and pc.saved("skip") is None
 
 
 def test_good_update_is_left_alone(pc):
-    pc("nexa-system", "healthy")
+    pc("nokaze-system", "healthy")
     pc["booted"], pc["previous"] = "new", "old"
-    pc("nexa-boot-check")
-    pc("nexa-system", "healthy")
-    assert pc("nexa-boot-check", "late") == [] and pc("nexa-boot-check") == []
+    pc("nokaze-boot-check")
+    pc("nokaze-system", "healthy")
+    assert pc("nokaze-boot-check", "late") == [] and pc("nokaze-boot-check") == []
 
 
 def test_first_start_never_restarts_itself(pc):
     """With no working version to go back to, restarting would only loop."""
     for _ in range(6):
-        assert pc("nexa-boot-check") == [] and pc("nexa-boot-check", "late") == []
+        assert pc("nokaze-boot-check") == [] and pc("nokaze-boot-check", "late") == []
 
 
 def test_going_back_by_hand_skips_that_version(pc):
     pc["booted"], pc["online"] = "new", "new"
-    assert pc("nexa-system", "rollback") == ["bootc rollback"]
-    assert pc("nexa-system", "nightly") == []
-    assert pc("nexa-system", "update") == ["bootc upgrade"]     # asking for it still works
+    assert pc("nokaze-system", "rollback") == ["bootc rollback"]
+    assert pc("nokaze-system", "nightly") == []
+    assert pc("nokaze-system", "update") == ["bootc upgrade"]     # asking for it still works
+
+
+def test_old_name_is_moved_once(tmp_path):
+    """A PC installed under the company's earlier name keeps everything."""
+    import os
+    import subprocess
+    r = tmp_path
+    for d in ("etc", "usr/lib", "var/lib/nexa", "var/lib/systemd/linger", "var/home/nexa/.local/share/nexa",
+              "var/home/nexa/.var/app/com.google.Chrome/nexa", "var/home/nokaze", "var/lib/nokaze"):
+        (r / d).mkdir(parents=True)
+    (r / "etc/passwd").write_text("root:x:0:0::/root:/bin/bash\nowner:x:1000:1000::/var/home/owner:/bin/bash\n"
+                                  "nexa:x:974:974:TV:/var/home/nexa:/bin/bash\nnokaze:x:973:973:TV:/var/home/nokaze:/bin/bash\n")
+    (r / "etc/shadow").write_text("root:!::0:99999:7:::\nowner:!::0:99999:7:::\nnexa:!::0:99999:7:::\nnokaze:!::0:99999:7:::\n")
+    (r / "etc/group").write_text("root:x:0:\nowner:x:1000:\nnexa:x:974:\nnokaze:x:973:\ninput:x:104:nexa,nokaze\nvideo:x:39:nexa\naudio:x:63:nexa\n")
+    (r / "etc/gshadow").write_text("")
+    (r / "usr/lib/group").write_text("render:x:105:\n")
+    (r / "var/lib/nexa/good").write_text("abc")
+    (r / "var/lib/systemd/linger/nexa").write_text("")
+    (r / "var/home/nexa/.local/share/nexa/state.json").write_text("{}")
+    script = Path(art.__file__).parents[3] / "libexec/nokaze/nokaze-rename"
+    for _ in range(2):          # the second run must change nothing
+        subprocess.run(["bash", script], check=True, env={**os.environ, "RENAME_ROOT": str(r)})
+        users = (r / "etc/passwd").read_text()
+        assert "nokaze:x:974:974:TV:/var/home/nokaze:" in users and "nexa" not in users and "973" not in users
+        groups = (r / "etc/group").read_text()
+        assert "nexa" not in groups and "nokaze:x:974:" in groups
+        for g in ("input", "video", "render", "audio"):
+            assert any(l.startswith(g + ":") and l.endswith("nokaze") for l in groups.splitlines()), g
+        assert (r / "var/home/nokaze/.local/share/nokaze/state.json").read_text() == "{}"
+        assert (r / "var/lib/nokaze/good").read_text() == "abc"
+        # the old places still lead to the same files, for an older version
+        assert (r / "var/home/nexa").is_symlink() and (r / "var/lib/nexa/good").read_text() == "abc"
+        assert (r / "var/home/nexa/.local/share/nexa/state.json").exists()
+        assert (r / "var/home/nokaze/.var/app/com.google.Chrome/nokaze").is_dir()
+        assert (r / "var/lib/systemd/linger/nokaze").exists()
+    # A PC installed under the new name: nothing to do, nothing made
+    fresh = tmp_path / "fresh"
+    (fresh / "etc").mkdir(parents=True)
+    (fresh / "etc/passwd").write_text("nokaze:x:1000:1000:TV:/var/home/nokaze:/bin/bash\n")
+    subprocess.run(["bash", script], check=True, env={**os.environ, "RENAME_ROOT": str(fresh)})
+    assert not (fresh / "var").exists()
+
+
+def test_bluetooth_remotes():
+    BT = 0x05
+    arrows = {"KEY_UP", "KEY_DOWN", "KEY_LEFT", "KEY_RIGHT", "KEY_ENTER"}
+    letters = {"KEY_Q", "KEY_W", "KEY_E", "KEY_A"}
+    # a remote that honestly lists only its own buttons
+    assert controls.classify(BT, arrows | {"KEY_BACK"}, "RemoteG") == "remote"
+    # its second half: Back, Home and volume
+    assert controls.classify(BT, {"KEY_BACK", "KEY_HOMEPAGE", "KEY_VOLUMEUP"}, "Some Brand Consumer Control") == "remote"
+    # one that claims to be a whole keyboard, known by its name
+    assert controls.classify(BT, arrows | letters, "Hisense Remote Keyboard") == "remote"
+    assert controls.classify(BT, arrows | letters, "ERF3A90") == "remote"
+    # a real keyboard must keep typing, and a mouse is not a remote
+    assert controls.classify(BT, arrows | letters, "Logitech K380") is None
+    assert controls.classify(BT, {"BTN_LEFT", "KEY_BACK"}, "MX Anywhere") is None
+    assert controls.classify(0x03, arrows | {"KEY_BACK"}, "USB thing") is None
+    assert controls.classify(BT, {"BTN_SOUTH", "BTN_START"}, "Pad") == "gamepad"
+
+
+def test_remote_volume_repeats_and_power():
+    t = [0.0]
+    b = controls.Buttons(lambda: t[0])
+    assert b.press("volume_up") == ["volume_up"]
+    t[0] = 1.0
+    assert b.tick() == ["volume_up"]            # held down
+    assert b.release("volume_up") == []
+    assert controls.REMOTE_KEYS["KEY_POWER"] == "power" and controls.REMOTE_KEYS["KEY_MUTE"] == "mute"
+
+
+def test_remote_buttons_reach_the_tv(tmp_path, monkeypatch):
+    core, ran = make_core(tmp_path, monkeypatch)
+    core.os = {"waiting": None}
+    go(core.action("volume_up"))
+    go(core.action("mute"))
+    assert ran == ["wpctl set-volume -l 1 @DEFAULT_AUDIO_SINK@ 5%+", "wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle"]
+
+    async def awake(): return False
+    core.touch = awake
+    go(core.action("power"))
+    assert ran[-1] == "systemctl suspend"
+
+
+def test_finds_remotes_when_searching():
+    from nokaze_tv import system
+    assert system.is_input("8BitDo Pro 2", "Icon: input-gaming")
+    assert system.is_input("B0-12", "UUID: Human Interface Device    (00001812-0000-1000-8000-00805f9b34fb)")
+    assert system.is_input("Hisense RC", "")
+    assert system.is_input("x", "Appearance: 0x0180")
+    assert not system.is_input("Kitchen Speaker", "Icon: audio-card")

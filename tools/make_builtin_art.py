@@ -6,11 +6,11 @@ from pathlib import Path
 import numpy as np
 from PIL import Image, ImageFilter
 
-sys.path.insert(0, str(Path(__file__).parent.parent / "system_files/usr/lib/nexa"))
-from nexa_tv.art import tones  # noqa: E402
+sys.path.insert(0, str(Path(__file__).parent.parent / "system_files/usr/lib/nokaze"))
+from nokaze_tv.art import tones  # noqa: E402
 
 W, H = 3840, 2160
-OUT = Path(__file__).parent.parent / "system_files/usr/lib/nexa/nexa_tv/art"
+OUT = Path(__file__).parent.parent / "system_files/usr/lib/nokaze/nokaze_tv/art"
 
 
 def noise(rng, w, h, cells_x, cells_y):

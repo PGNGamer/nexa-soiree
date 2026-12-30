@@ -1,5 +1,5 @@
 #!/bin/bash
-# Turns plain Fedora into Nexa Soirée. Runs once, inside the image build.
+# Turns plain Fedora into Nokaze Soirée. Runs once, inside the image build.
 set -euxo pipefail
 gpu=${1:-standard}
 fedora=$(rpm -E %fedora)
@@ -61,9 +61,9 @@ fi
 
 # --- Our files --------------------------------------------------------------
 cp -a --no-preserve=ownership /ctx/system_files/. /
-chmod 0440 /etc/sudoers.d/nexa
-chmod 0755 /usr/bin/nexa-* /usr/libexec/nexa/*
-name=$(jq -r .name /usr/lib/nexa/nexa_tv/product.json)
+chmod 0440 /etc/sudoers.d/nokaze
+chmod 0755 /usr/bin/nokaze-* /usr/libexec/nokaze/*
+name=$(jq -r .name /usr/lib/nokaze/nokaze_tv/product.json)
 
 # Create the TV's user now. The installer makes the owner's account before the
 # first start, and it would otherwise get the number (1000) that this one needs.
@@ -71,30 +71,30 @@ name=$(jq -r .name /usr/lib/nexa/nexa_tv/product.json)
 for group in input video render audio; do
     grep -q "^$group:" /etc/group || grep "^$group:" /usr/lib/group >> /etc/group
 done
-systemd-sysusers /usr/lib/sysusers.d/nexa.conf
-[ "$(id -u nexa)" = 1000 ]
-for group in input video render audio; do id -nG nexa | grep -qw "$group"; done
+systemd-sysusers /usr/lib/sysusers.d/nokaze.conf
+[ "$(id -u nokaze)" = 1000 ]
+for group in input video render audio; do id -nG nokaze | grep -qw "$group"; done
 
 # Our own name on the boot menu and in system details. ID stays "fedora" so
 # that Fedora's update tools keep working.
 sed -i -e "s|^PRETTY_NAME=.*|PRETTY_NAME=\"$name\"|" \
        -e 's|^DEFAULT_HOSTNAME=.*|DEFAULT_HOSTNAME="soiree"|' \
        -e '/^VARIANT=/d;/^VARIANT_ID=/d;/^LOGO=/d;/^HOME_URL=/d;/^SUPPORT_URL=/d;/^BUG_REPORT_URL=/d' /usr/lib/os-release
-echo 'VARIANT_ID=nexa-soiree' >> /usr/lib/os-release
+echo 'VARIANT_ID=nokaze-soiree' >> /usr/lib/os-release
 
 # Keep our own name on the network instead of one the router hands out
 install -d /usr/lib/NetworkManager/conf.d
-printf '[main]\nhostname-mode=none\n' > /usr/lib/NetworkManager/conf.d/20-nexa.conf
+printf '[main]\nhostname-mode=none\n' > /usr/lib/NetworkManager/conf.d/20-nokaze.conf
 
 # The interface fonts, for the on-screen banners
-install -Dm644 /usr/lib/nexa/nexa_tv/web/fonts/hanken.woff2 /usr/share/fonts/nexa/hanken.woff2
+install -Dm644 /usr/lib/nokaze/nokaze_tv/web/fonts/hanken.woff2 /usr/share/fonts/nokaze/hanken.woff2
 fc-cache -f || true
 
 # --- Services ---------------------------------------------------------------
 systemctl set-default graphical.target
-systemctl enable nexa-session.service nexa-boot-check.service nexa-boot-retry.timer nexa-update.timer \
+systemctl enable nokaze-session.service nokaze-rename.service nokaze-boot-check.service nokaze-boot-retry.timer nokaze-update.timer \
     NetworkManager.service bluetooth.service
-systemctl --global enable nexa-apps-update.timer pipewire.socket pipewire-pulse.socket wireplumber.service
+systemctl --global enable nokaze-apps-update.timer pipewire.socket pipewire-pulse.socket wireplumber.service
 # Not needed on a TV. bootc's own updater restarts without asking, so ours replaces it.
 systemctl disable sshd.service || true
 systemctl mask getty@tty1.service kmsconvt@tty1.service
@@ -105,22 +105,22 @@ systemctl mask bootc-fetch-apply-updates.timer systemd-networkd-wait-online.serv
 
 # --- Boot screen ------------------------------------------------------------
 kernel=$(rpm -q --qf '%{VERSION}-%{RELEASE}.%{ARCH}\n' kernel-core | sort -V | tail -1)
-echo 'add_dracutmodules+=" plymouth "' > /usr/lib/dracut/dracut.conf.d/50-nexa.conf
+echo 'add_dracutmodules+=" plymouth "' > /usr/lib/dracut/dracut.conf.d/50-nokaze.conf
 mkdir -p "$(realpath -m /root)"      # dracut expects the folder /root points to
 DRACUT_NO_XATTR=1 dracut --force --no-hostonly --reproducible --zstd \
     --kver "$kernel" --add ostree "/usr/lib/modules/$kernel/initramfs.img"
 contents=$(lsinitrd "/usr/lib/modules/$kernel/initramfs.img")
-for needed in themes/nexa/logo.png themes/nexa/nexa.script plymouth/script.so; do
+for needed in themes/nokaze/logo.png themes/nokaze/nokaze.script plymouth/script.so; do
     grep -qF "$needed" <<< "$contents" || { echo "The boot screen is missing $needed"; exit 1; }
 done
 
 # --- Checks: better to fail here than on the TV ------------------------------
-PYTHONPATH=/usr/lib/nexa PYTHONDONTWRITEBYTECODE=1 python3 -c 'import nexa_tv.core, nexa_tv.server, evdev, qrcode'
+PYTHONPATH=/usr/lib/nokaze PYTHONDONTWRITEBYTECODE=1 python3 -c 'import nokaze_tv.core, nokaze_tv.server, evdev, qrcode'
 for tool in sway swaybg swaynag chromium-browser wtype playerctl wpctl cec-ctl inputattach nmcli bluetoothctl flatpak bootc jq skopeo; do
     command -v "$tool"
 done
-visudo -cf /etc/sudoers.d/nexa
-systemd-analyze verify /usr/lib/systemd/system/nexa-{session,boot-check,boot-retry,update}.service
+visudo -cf /etc/sudoers.d/nokaze
+systemd-analyze verify /usr/lib/systemd/system/nokaze-{session,rename,boot-check,boot-retry,update}.service
 
 dnf clean all
 rm -rf /var/cache/* /var/log/* /var/lib/dnf /run/* 2>/dev/null || true

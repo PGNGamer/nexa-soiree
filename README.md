@@ -1,6 +1,6 @@
-# Nexa Soirée
+# Nokaze Soirée
 
-A TV operating system from Nexa. It starts straight into a dark, art-focused home
+A TV operating system from Nokaze. It starts straight into a dark, art-focused home
 screen, with an app store, Steam, kids' profiles and your phone as a remote.
 It is built on Fedora 45 and updates itself.
 
@@ -14,14 +14,14 @@ been checked on real hardware yet. Install it on a drive you don't mind erasing.
 
 You need a free GitHub account. GitHub does the building.
 
-1. On github.com, make a new **public** repository named `nexa-soiree`.
+1. On github.com, make a new **public** repository named `nokaze-soiree`.
 2. Upload everything in this folder to it, including the hidden `.github` folder.
    GitHub Desktop is the easiest way, because the website can skip hidden folders.
-3. Open the **Actions** tab, choose **Build Nexa Soirée**, then **Run workflow**.
+3. Open the **Actions** tab, choose **Build Nokaze Soirée**, then **Run workflow**.
    For an NVIDIA graphics card, also tick the NVIDIA box.
 4. When it has a green check, open the run and download the installer at the bottom.
    It is a zip with an `.iso` file inside.
-5. On your GitHub profile, open **Packages**, then `nexa-soiree`, then
+5. On your GitHub profile, open **Packages**, then `nexa-soiree` (it keeps this older name for now), then
    **Package settings**, and set it to **Public**. The TV gets its updates from there.
 6. Write the `.iso` to a USB drive of 16 GB or more with Fedora Media Writer or
    balenaEtcher. This erases the USB drive.
@@ -45,7 +45,7 @@ want to keep before you start.
 - **DisplayPort on the PC** (such as the Gigabyte B850 AORUS Elite WIFI7): use an
   active DisplayPort 1.4 to HDMI 2.1 adapter into the TV.
 - **HDMI on an AMD PC**: needs Linux 7.4 or newer to work without extra settings.
-  Nexa Soirée gets it when Fedora ships it.
+  Nokaze Soirée gets it when Fedora ships it.
 - On the TV, switch on the HDMI port's high-bandwidth mode. Samsung calls it
   Input Signal Plus.
 
@@ -91,10 +91,10 @@ also needs an adapter that carries it, such as a Pulse-Eight USB-CEC adapter.
 
 | What | Where |
 |---|---|
-| Name | `system_files/usr/lib/nexa/nexa_tv/product.json` |
-| Apps in the store | `system_files/usr/lib/nexa/nexa_tv/apps.json` |
-| Look of the home screen | `system_files/usr/lib/nexa/nexa_tv/web/tv/` |
-| Logo and boot screen | `branding/`, `system_files/usr/share/plymouth/themes/nexa/` |
+| Name | `system_files/usr/lib/nokaze/nokaze_tv/product.json` |
+| Apps in the store | `system_files/usr/lib/nokaze/nokaze_tv/apps.json` |
+| Look of the home screen | `system_files/usr/lib/nokaze/nokaze_tv/web/tv/` |
+| Logo and boot screen | `branding/`, `system_files/usr/share/plymouth/themes/nokaze/` |
 | Programs included | `build_files/build.sh` |
 
 Upload a change and GitHub builds a new version. The TV downloads it overnight and

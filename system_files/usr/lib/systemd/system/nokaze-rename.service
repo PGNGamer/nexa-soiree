@@ -1,0 +1,12 @@
+[Unit]
+Description=Move apps and settings from the company's earlier name
+After=local-fs.target systemd-sysusers.service systemd-tmpfiles-setup.service
+Before=nokaze-boot-check.service nokaze-session.service systemd-user-sessions.service systemd-logind.service
+# Runs every start, and does nothing once the old places are only links
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/nokaze/nokaze-rename
+
+[Install]
+WantedBy=multi-user.target

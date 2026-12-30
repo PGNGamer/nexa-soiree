@@ -29,8 +29,10 @@ cat "$(dirname "$0")/../installer/finish.ks" >> "$work/ks.cfg"      # the same l
 %post
 # Only for this test: keep the pretend time, and check at four exactly
 ln -sf /dev/null /etc/systemd/system/chronyd.service
-mkdir -p /etc/systemd/system/nexa-update.timer.d
-printf '[Timer]\nRandomizedDelaySec=0\n' > /etc/systemd/system/nexa-update.timer.d/test.conf
+for timer in nexa-update nokaze-update; do      # the installer under test may be an older one
+    mkdir -p /etc/systemd/system/$timer.timer.d
+    printf '[Timer]\nRandomizedDelaySec=0\n' > /etc/systemd/system/$timer.timer.d/test.conf
+done
 %end
 KS
 xorriso -as mkisofs -quiet -V OEMDRV -o "$work/ks.iso" "$work/ks.cfg"
@@ -72,7 +74,8 @@ look() {   # look inside the installed disk without starting it
     echo "== startup files"; sudo find "$work/esp" -type f | sed "s|$work||"; sudo find "$work/boot" -maxdepth 3 | sed "s|$work||" | head -40
     echo "== startup menu"; sudo cat "$work"/boot/loader*/entries/*.conf || true; sudo cat "$work/boot/grub2/grub.cfg" 2>/dev/null | head -20 || true
     echo "== start mode"; sudo sh -c "ls -l $work/root/ostree/deploy/*/deploy/*/etc/systemd/system/default.target" | sed "s/.*default.target -> //" || true
-    echo "== users"; sudo sh -c "tail -n 4 $work/root/ostree/deploy/*/deploy/*/etc/passwd; grep nexa $work/root/ostree/deploy/*/deploy/*/etc/group" | sed "s|$work||" || true
+    echo "== folders"; sudo sh -c "ls -la $work/root/ostree/deploy/*/var/home $work/root/ostree/deploy/*/var/lib | grep -i 'nexa\|nokaze'" || true
+    echo "== users"; sudo sh -c "tail -n 4 $work/root/ostree/deploy/*/deploy/*/etc/passwd; grep -h 'nexa\|nokaze' $work/root/ostree/deploy/*/deploy/*/etc/group" | sed "s|$work||" || true
     echo "== mounts"; sudo cat "$work"/root/ostree/deploy/*/deploy/*/etc/fstab || true
     journal=$(sudo find "$work/root/ostree/deploy" -maxdepth 5 -type d -path '*var/log/journal' | head -1)
     if [ -n "$journal" ]; then sudo journalctl -D "$journal" --no-pager -o short-monotonic > "$out/installed-journal.txt" || true; fi
@@ -103,10 +106,10 @@ else
     sudo umount "$work/b"; sudo qemu-nbd -d /dev/nbd0; sleep 1; rm -f "$work/qmp"
     qemu-system-x86_64 "${common[@]}" -serial "file:$out/installed-serial.txt" & qemu=$!
     sleep 75; kill -9 $qemu; wait $qemu 2>/dev/null || true
-    echo "INSTALL: starting again with Soiree's user services always on (what: loginctl enable-linger nexa)"
+    echo "INSTALL: starting again with Soiree's user services always on (what: loginctl enable-linger nokaze)"
     sudo qemu-nbd -c /dev/nbd0 "$work/disk.qcow2"; sleep 3; mkdir -p "$work/r"; sudo mount /dev/nbd0p3 "$work/r"
     v=$(sudo find "$work/r/ostree/deploy" -maxdepth 2 -name var | head -1)
-    sudo mkdir -p "$v/lib/systemd/linger"; sudo touch "$v/lib/systemd/linger/nexa"
+    sudo mkdir -p "$v/lib/systemd/linger"; sudo touch "$v/lib/systemd/linger/nokaze"
     sudo umount "$work/r"; sudo qemu-nbd -d /dev/nbd0; sleep 1; rm -f "$work/qmp"
     qemu-system-x86_64 "${common[@]}" & qemu=$!
     sleep 45; picture linger-45s; sleep 45; picture linger-90s; kill -9 $qemu; wait $qemu 2>/dev/null || true
@@ -114,9 +117,9 @@ fi
 echo "::group::installed disk after its first start"; look || true; echo "::endgroup::"
 if [ -n "${UPDATE_TEST:-}" ]; then
     echo "::group::update"
-    grep -E "nexa-update|nexa-system|finish an update|Reached target.*(Reboot|Power)|Linux version|Queued for next boot|bootc" "$out/installed-journal.txt" | cut -c1-220 | head -200 || true
+    grep -E "nokaze|nexa-update|nexa-system|finish an update|Reached target.*(Reboot|Power)|Linux version|Queued for next boot|bootc" "$out/installed-journal.txt" | cut -c1-220 | head -200 || true
     echo "::endgroup::"
-    starts=$(sed -n '/finish an update/,$p' "$out/installed-journal.txt" | grep -c "nexa-system healthy" || true)
+    starts=$(sed -n '/finish an update/,$p' "$out/installed-journal.txt" | grep -c "nokaze-system healthy\|nexa-system healthy" || true)
     [ "$starts" -ge 1 ] && echo "UPDATE: it updated itself and the home screen opened again" || echo "UPDATE: DID NOT HAPPEN"
 fi
 echo "::group::installed system log"; head -4000 "$out/installed-journal.txt" || true; echo "::endgroup::"

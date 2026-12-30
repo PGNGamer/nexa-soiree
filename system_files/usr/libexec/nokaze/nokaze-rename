@@ -1,0 +1,45 @@
+#!/bin/bash
+# The company used to have another name, and PCs installed back then keep their
+# apps, sign-ins and settings under it. This moves them to the new name, once.
+# Each old place is left behind as a link, so going back a version still works.
+set -euo pipefail
+PATH=/usr/sbin:/usr/bin
+root=${RENAME_ROOT:-}            # tests point this at a pretend PC
+old=nexa new=nokaze
+tool() { if [ -n "$root" ]; then "$1" -P "$root" "${@:2}"; else "$@"; fi; }
+has() { grep -q "^$1:" "$root/etc/passwd"; }
+
+move() {    # move a folder to its new name and leave a link at the old one
+    local from=$1 to=$2
+    [ -d "$from" ] && [ ! -L "$from" ] || return 0
+    if [ -e "$to" ]; then
+        rmdir "$to" 2>/dev/null || mv "$to" "$to.unused-$(date +%s)"      # only ever an empty, new folder
+    fi
+    mv "$from" "$to"
+    ln -s "$(basename "$to")" "$from"
+    chown -h --reference="$to" "$from" 2>/dev/null || true
+}
+
+if has "$old"; then
+    echo "Moving this PC's apps and settings to the new name."
+    if has "$new"; then         # made a moment ago by this version, and still empty
+        tool userdel "$new"
+        ! grep -q "^$new:" "$root/etc/group" || tool groupdel "$new"
+    fi
+    tool usermod -l "$new" "$old"
+    ! grep -q "^$old:" "$root/etc/group" || tool groupmod -n "$new" "$old"
+    tool usermod -d "/var/home/$new" "$new"
+    for group in input video render audio; do
+        grep -q "^$group:" "$root/etc/group" || grep "^$group:" "$root/usr/lib/group" >> "$root/etc/group"
+    done
+    tool usermod -aG input,video,render,audio "$new"
+    linger=$root/var/lib/systemd/linger
+    [ ! -e "$linger/$old" ] || mv "$linger/$old" "$linger/$new"
+fi
+
+move "$root/var/home/$old" "$root/var/home/$new"
+move "$root/var/lib/$old" "$root/var/lib/$new"
+home=$root/var/home/$new
+for folder in .local/share .cache .var/app/com.google.Chrome; do
+    move "$home/$folder/$old" "$home/$folder/$new"
+done

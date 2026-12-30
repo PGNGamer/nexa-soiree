@@ -1,6 +1,6 @@
-# Nexa Soirée: the operating system image.
+# Nokaze Soirée: the operating system image.
 # Built by .github/workflows/build.yml. To build by hand:
-#   sudo podman build -t nexa-soiree .
+#   sudo podman build -t nokaze-soiree .
 ARG FEDORA=45
 FROM scratch AS ctx
 COPY build_files /build_files

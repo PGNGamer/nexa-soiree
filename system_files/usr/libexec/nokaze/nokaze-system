@@ -1,0 +1,37 @@
+#!/bin/bash
+# The only things Nokaze TV may do as administrator. No free-form arguments.
+set -euo pipefail
+PATH=/usr/sbin:/usr/bin
+state=${NOKAZE_STATE_DIR:-/var/lib/nokaze}
+
+digest() { bootc status --json | jq -r '.status.booted.image.imageDigest // empty'; }
+
+case "${1:-}" in
+    status)   exec bootc status --json ;;
+    update)   rm -f "$state/skip"; exec bootc upgrade ;;
+    nightly)
+        # After going back a version, don't bring the same one straight back.
+        if [ -s "$state/skip" ]; then
+            image=$(bootc status --json | jq -r '.spec.image.image // empty')
+            newest=$(skopeo inspect --no-tags --format '{{.Digest}}' "docker://$image")
+            [ "$newest" != "$(cat "$state/skip")" ] || { echo "Still the version that was turned down. Waiting for a newer one."; exit 0; }
+        fi
+        bootc upgrade
+        rm -f "$state/skip"
+        ;;
+    rollback)
+        current=$(digest)
+        bootc rollback
+        mkdir -p "$state"
+        printf '%s\n' "$current" > "$state/skip"
+        ;;
+    memory)   dmidecode -t 17 | grep -v -i serial ;;      # memory sticks, for Developer mode
+    healthy)
+        # This version reached the home screen, so the boot check can trust it.
+        mkdir -p "$state"
+        current=$(digest)
+        [ -z "$current" ] || printf '%s\n' "$current" > "$state/good"
+        rm -f "$state/tries"
+        ;;
+    *) echo "Unknown request" >&2; exit 2 ;;
+esac

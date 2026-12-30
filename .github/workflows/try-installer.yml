@@ -29,7 +29,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           RUN: ${{ inputs.run }}
-        run: gh run download "$RUN" -R "$GITHUB_REPOSITORY" -n nexa-soiree-installer-standard -D done
+        run: gh run download "$RUN" -R "$GITHUB_REPOSITORY" -D done
       - name: Install and start it
         env:
           UPDATE_TEST: ${{ inputs.update && 'yes' || '' }}
@@ -37,7 +37,7 @@ jobs:
           sudo apt-get update -q
           sudo apt-get install -yq qemu-system-x86 qemu-utils ovmf imagemagick xorriso
           sudo chmod 666 /dev/kvm
-          bash ci/install-test.sh done/*.iso "ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/nexa-soiree:latest" shots
+          bash ci/install-test.sh done/*/*.iso "ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/nexa-soiree:latest" shots
       - name: Show the pictures
         if: always()
         run: |

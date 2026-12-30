@@ -1,0 +1,12 @@
+[Unit]
+Description=Soirée
+StartLimitIntervalSec=0
+
+[Service]
+Environment=PYTHONPATH=/usr/lib/nokaze PYTHONDONTWRITEBYTECODE=1
+# Started by Sway. Without a screen there is nothing to show.
+ExecCondition=/bin/sh -c '[ -S "$SWAYSOCK" ] && [ -n "$WAYLAND_DISPLAY" ]'
+ExecStart=/usr/bin/python3 -m nokaze_tv
+Restart=always
+RestartSec=2
+TimeoutStopSec=20
