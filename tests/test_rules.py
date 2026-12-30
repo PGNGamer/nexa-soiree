@@ -1175,6 +1175,7 @@ def test_one_core_serves_the_pc_and_the_raspberry_pi(tmp_path, monkeypatch):
     go(scene())
     netflix = box.app("netflix")
     assert box.package(netflix) in box.installed            # the web player came with the system: nothing to install
+    box.profile_id = "p1"
     args = box.web_args(netflix, 9000)
     assert f"--app={netflix['url']}" in args and "--kiosk" in args
 
