@@ -25,6 +25,17 @@ async def sh(*cmd, timeout=10):
     return await system.run(*cmd, timeout=timeout)
 
 
+async def dumped():
+    """Everything the sound system has, read again if it changed halfway through."""
+    for _ in range(5):
+        _, dump = await sh("pw-dump")
+        try:
+            return json.loads(dump)
+        except ValueError:
+            await asyncio.sleep(0.3)
+    return []
+
+
 async def stand_in(name):
     """A speaker that goes nowhere."""
     await sh("pw-cli", "create-node", "adapter", '{ factory.name=support.null-audio-sink node.name="%s" node.description="%s" '
@@ -186,28 +197,31 @@ async def main():
     await box.stop_sound()
     await sh("pkill", "-f", "pw-loopback -n air-")
     for name in ("room", "nobody"):
-        _, dump = await sh("pw-dump")
-        await sh("pw-cli", "destroy", str(next(o["id"] for o in json.loads(dump) if (o.get("info") or {}).get("props", {}).get("node.name") == name)))
+        await sh("pw-cli", "destroy", str(next(o["id"] for o in await dumped() if (o.get("info") or {}).get("props", {}).get("node.name") == name)))
     await box.keep(plan)
     await asyncio.sleep(2)
 
     # Lip-sync. A player can only hold the picture back if it is told how late the sound is.
     # These lines are for reading, not pass or fail: they show what this version of the sound system passes on.
     async def told():
-        """How late each of our outputs says the sound is, in ms, as a player on the front left channel sees it."""
-        _, dump = await sh("pw-dump")
-        objects = json.loads(dump)
+        """How late the sound is said to be at each stop on the way to the front speaker, in ms: 'in' is how old it
+        is when it gets there, 'out' is how long it still has to go. A player reads 'out' at the surround output."""
+        objects = await dumped()
         names = {o["id"]: ((o.get("info") or {}).get("props") or {}).get("node.name") for o in objects}
         out = {}
         for o in objects:
             info = o.get("info") or {}
             props = info.get("props") or {}
-            if not o.get("type", "").endswith("Port") or props.get("port.name") not in ("playback_FL", "input_FL", "output_FL"):
+            node = names.get(props.get("node.id"))
+            if not o.get("type", "").endswith("Port") or not str(props.get("port.name", "")).endswith("_FL"):
                 continue
-            ms = max((l.get("maxNs", 0) / 1e6 + l.get("maxRate", 0) / 48 + l.get("maxQuantum", 0) * 5.3
-                      for l in (info.get("params") or {}).get("Latency") or []), default=0)
-            out[names.get(props.get("node.id"))] = round(ms)
-        return {k: v for k, v in out.items() if k in (surround.SINK, "soiree_take_1", "soiree_give_1", "tv")}
+            if node not in (surround.SINK, "soiree_take_1", "soiree_give_1", "tv"):
+                continue
+            for l in (info.get("params") or {}).get("Latency") or []:
+                ms = round(l.get("maxNs", 0) / 1e6 + l.get("maxRate", 0) / 48 + l.get("maxQuantum", 0) * 5.3)
+                key = f"{node.replace('soiree_', '')}:{props['port.name'].split('_')[0]}"
+                out[key] = out.get(key, "") + f" {'in' if l.get('direction') == 'Input' else 'out'}={ms}"
+        return "; ".join(f"{k}{v}" for k, v in sorted(out.items()))
 
     plan["speakers"] = [dict(s, delay_ms=100) if s["sink"] == "tv" else s for s in plan["speakers"]]
     await box.keep(plan)
@@ -216,18 +230,16 @@ async def main():
     print(f"SOUND lip-sync, front held back 100 ms, nothing said: {await told()}", flush=True)
 
     async def number(name):
-        _, dump = await sh("pw-dump")
-        return next((o["id"] for o in json.loads(dump) if ((o.get("info") or {}).get("props") or {}).get("node.name") == name), None)
+        return next((o["id"] for o in await dumped() if ((o.get("info") or {}).get("props") or {}).get("node.name") == name), None)
 
-    for name in ("tv", "soiree_give_1", "soiree_take_1", surround.SINK):
+    for name in ("soiree_give_1",):
         code, out = await sh("pw-cli", "set-param", str(await number(name)), "ProcessLatency", "{ ns = 150000000 }")
         await asyncio.sleep(1.5)
         print(f"SOUND lip-sync, after telling {name} it is 150 ms slow: {await told()}", flush=True)
     await box.stop_sound()
 
     # A rear speaker is switched off: the others carry on and nothing loops back.
-    _, dump = await sh("pw-dump")
-    rear = next(o["id"] for o in json.loads(dump) if (o.get("info") or {}).get("props", {}).get("node.name") == "rear_l")
+    rear = next(o["id"] for o in await dumped() if (o.get("info") or {}).get("props", {}).get("node.name") == "rear_l")
     await sh("pw-cli", "destroy", str(rear))
     await asyncio.sleep(1.5)
     _, links = await sh("pw-link", "-l")
@@ -245,8 +257,7 @@ async def main():
     say("the others carry on", heard[("tv", 0)]["peak"] > 3000 and heard[("rear_r", 0)]["peak"] > 3000)
 
     # The front speaker goes away: surround stands down and sound returns to the ordinary output.
-    _, dump = await sh("pw-dump")
-    tv = next(o["id"] for o in json.loads(dump) if (o.get("info") or {}).get("props", {}).get("node.name") == "tv")
+    tv = next(o["id"] for o in await dumped() if (o.get("info") or {}).get("props", {}).get("node.name") == "tv")
     await sh("pw-cli", "destroy", str(tv))
     await asyncio.sleep(1)
     await box.keep(plan)
