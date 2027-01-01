@@ -165,6 +165,9 @@ async def main():
         print("SOUND (probe wires)", await sh("pw-link", f"{surround.SINK}:monitor_LFE", "probe_ear:input_AUX0"), await sh("pw-link", f"{surround.INNER}:monitor_LFE", "probe_ear:input_AUX1"), flush=True)
         await box.sound("click", with_sub, ["LFE"])
         await asyncio.sleep(2.5)
+        wav = next((WORK / "sounds").glob("click-*LFE*-LFE.wav"), None)
+        for extra in (["--channel-map", ",".join(with_sub)], ["--channel-map", "FL,FR,LFE,SL,SR"], []):
+            print("SOUND (playing it by hand)", extra, await system.run("timeout", "3", "pw-cat", "-p", "--target", surround.SINK, "--channels", str(len(with_sub)), *extra, str(wav), timeout=10), flush=True)
         code, links = await sh("pw-link", "-l")
         print("SOUND (wiring while it plays) " + " ; ".join(l.strip() for l in links.splitlines() if "LFE" in l)[:1200], flush=True)
         _, ports = await sh("pw-link", "-o")
