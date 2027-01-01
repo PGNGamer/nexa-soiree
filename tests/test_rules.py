@@ -1516,6 +1516,19 @@ def test_surround_is_set_up_by_a_parent_one_speaker_to_a_place(tmp_path, monkeyp
     go(core.op_surround_sound({"what": "find", "sink": "a", "side": "left"}))
     go(core.op_surround_sound({"what": "find", "sink": "a"}))
     assert sounds == [(["FR"], "a"), (["FL", "FR"], "a")]                    # swapped: its left speaker is the one wired as right
+    sounds.clear()
+    # A subwoofer wired to the pair: its channel is sent to the pair. One of its own replaces that, and the other way round.
+    with pytest.raises(c.Refused):
+        go(core.op_surround_sub_through({"sink": "b"}))                      # b has no place yet
+    go(core.op_surround_sub_through({"sink": "a"}))
+    assert plan["speakers"][0]["sub"] is True and core.state()["surround"]["shape"] == "2.1"
+    go(core.op_surround_sound({"what": "find", "sink": "a", "low": True}))
+    go(core.op_surround_place({"sink": "b", "role": "sub"}))
+    assert [(s["sink"], s["role"], bool(s.get("sub"))) for s in plan["speakers"]] == [("a", "front", False), ("b", "sub", False)]
+    go(core.op_surround_sub_through({"sink": "a"}))
+    assert [(s["sink"], s["role"], s["sub"]) for s in plan["speakers"]] == [("a", "front", True)]
+    go(core.op_surround_sub_through({"sink": None}))
+    assert plan["speakers"][0]["sub"] is False and core.state()["surround"]["shape"] == "Stereo"
     go(core.op_surround_place({"sink": "b", "role": "front_left"}))          # a single speaker on the front left replaces the pair
     assert [(s["sink"], s["role"], s["pair"]) for s in plan["speakers"]] == [("b", "front_left", False)]
     go(core.op_surround_place({"sink": "b", "role": "rear_left", "pair": True}))
@@ -1554,3 +1567,23 @@ def test_surround_is_not_taken_down_by_one_unreadable_look(tmp_path):
     go(box.keep({"on": True, "speakers": [speaker("tv", "front")]}))
     assert box.active and box.present and {c[0] for c in calls} == {"pw-dump"}      # it looked three times and touched nothing
     assert len(calls) == 3
+
+
+def test_a_subwoofer_plugged_into_another_speaker_rides_on_it():
+    pair = {**speaker("tuk", "front"), "pair": True, "sub": True}
+    plan = [pair, speaker("a", "rear_left"), speaker("b", "rear_right")]
+    surround.check(plan)
+    channels = surround.layout(plan)
+    assert channels == ["FL", "FR", "LFE", "RL", "RR"] and surround.layout_name(channels) == "4.1"
+    text = surround.carrier_config(1, pair, channels, "effect")
+    assert "audio.position = [ FL FR LFE ]" in text                          # it also takes the subwoofer's channel
+    assert '{ output = "inLFE:Out" input = "sumFL:In 2" }' in text and '{ output = "inLFE:Out" input = "sumFR:In 2" }' in text
+    assert "bq_lowpass" not in text                                          # no bass made up from stereo: the speaker's own sub output does that
+    rear = surround.carrier_config(2, plan[1], channels, "effect")
+    assert "LFE" not in rear
+    with pytest.raises(surround.Problem):
+        surround.check(plan + [speaker("boom", "sub")])                      # not two subwoofers
+    with pytest.raises(surround.Problem):
+        surround.check([pair, {**speaker("a", "rear"), "sub": True}])
+    assert not surround.carries_sub({**speaker("boom", "sub"), "sub": True})   # a subwoofer of its own is just that
+    assert surround.layout([speaker("tuk", "front")]) == ["FL", "FR"]

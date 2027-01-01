@@ -145,6 +145,11 @@ Bluetooth speakers behind you, and so on. It is off until you set it up in
   choose it at Front left or Front right and answer "A stereo pair". It then takes both
   places, and the same goes for the rear. If its two speakers stand the other way round,
   "Swap left and right" on that place fixes it.
+- **A subwoofer plugged into another speaker** (for example into the sub output of powered
+  speakers): go to Subwoofer and choose "Plugged into" that speaker. The subwoofer channel
+  of real surround sound is then added to that speaker's sound. Ordinary stereo needs
+  nothing extra, because the speaker already passes its low notes on. Its sound test is a
+  low hum; how loud it is stays on the subwoofer's own knob.
 - **Sound test and loudness:** after you choose a speaker it plays a sound, so you can check
   it is the right one, and left and right set how loud that speaker is. For a pair, only
   the speaker of the place you chose plays. The same test is under each place later.

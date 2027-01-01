@@ -139,6 +139,20 @@ async def main():
     await box.keep(plan)
     await asyncio.sleep(2)
 
+    # A subwoofer plugged into the front speaker: the subwoofer's channel comes out of that speaker, and nowhere else.
+    plan["speakers"] = [dict(s, sub=True) if s["sink"] == "tv" else s for s in plan["speakers"]]
+    with_sub = surround.layout(plan["speakers"])
+    await box.keep(plan)
+    await asyncio.sleep(3)
+    heard = await listen(names, 3, lambda: box.sound("click", with_sub, ["LFE"]))
+    await box.stop_sound()
+    got = {f"{n}{'LR'[s]}": heard[(n, s)]["peak"] for n in names for s in (0, 1)}
+    say("a subwoofer wired to a speaker gets its channel through that speaker", with_sub == ["FL", "FR", "LFE", "RL", "RR"]
+        and min(got["tvL"], got["tvR"]) > 3000 and max(v for k, v in got.items() if not k.startswith("tv")) < 300, str(got))
+    plan["speakers"] = [{k: v for k, v in s.items() if k != "sub"} for s in plan["speakers"]]
+    await box.keep(plan)
+    await asyncio.sleep(3)
+
     # Ordinary stereo sound, here on the left only: the fill carries it to the rear speakers.
     stereo = surround.click_track(WORK / "stereo.wav", 2, [0], seconds=4)
 

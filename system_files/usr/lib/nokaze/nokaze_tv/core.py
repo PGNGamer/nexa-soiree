@@ -1009,14 +1009,26 @@ class Core:
             label = next((s["label"] for s in self.surround.present if s["sink"] == sink), (old or {}).get("label") or sink)
             clash = set(surround.ROLES[role]["take"])
             rest = [s for s in rest if not clash & set(surround.ROLES[s["role"]]["take"])]     # the new one takes the place over
+            if role == "sub":
+                rest = [{k: v for k, v in s.items() if k != "sub"} for s in rest]            # a subwoofer of its own replaces a wired one
             two = len(surround.ROLES[role]["take"]) == 2
             # pair: a stereo set of two speakers that connects as one, so it stands at the left and the right, not in the middle
             new = rest + [{"sink": sink, "label": label, "role": role, "delay_ms": (old or {}).get("delay_ms", 0),
                            "volume": (old or {}).get("volume", 1.0), "pair": two and bool(a.get("pair")),
-                           "swap": two and bool((old or {}).get("swap"))}]
+                           "swap": two and bool((old or {}).get("swap")), "sub": role != "sub" and bool((old or {}).get("sub"))}]
         plan["speakers"] = surround.shift(new, "", 0)
         if not new:
             plan["on"] = False
+        await self.surround_changed()
+
+    async def op_surround_sub_through(self, a):
+        """For a subwoofer that is plugged into another speaker: the subwoofer's channel is sent to that speaker.
+        With sink None, there is no such subwoofer."""
+        self.need_admin()
+        plan, through = self.surround_plan(), a.get("sink")
+        if through is not None and not any(s["sink"] == through and s["role"] != "sub" for s in plan["speakers"]):
+            raise Refused("Give that speaker its place first.")
+        plan["speakers"] = [dict(s, sub=s["sink"] == through) for s in plan["speakers"] if through is None or s["role"] != "sub"]
         await self.surround_changed()
 
     async def op_surround_swap(self, a):
@@ -1054,7 +1066,7 @@ class Core:
         if what == "find":       # straight to the speaker. With a side, only that speaker of a stereo pair plays.
             swap = any(s["sink"] == sink and s.get("swap") for s in plan["speakers"])
             side = {"left": ["FR" if swap else "FL"], "right": ["FL" if swap else "FR"]}.get(a.get("side"), ["FL", "FR"])
-            return await self.surround.sound("chime", ["FL", "FR"], side, target=str(sink))
+            return await self.surround.sound("rumble" if a.get("low") else "chime", ["FL", "FR"], side, target=str(sink))
         if not self.surround.active:
             raise Refused("Switch surround sound on first.")
         channels = surround.layout(plan["speakers"])

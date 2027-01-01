@@ -79,13 +79,23 @@ def check(speakers: list[dict]) -> None:
             if channel in taken:
                 raise Problem(f"Two speakers are in the same place: {ROLES[s['role']]['name'].lower()}.")
             taken[channel] = s["sink"]
+    for s in speakers:
+        if carries_sub(s):              # a subwoofer wired to this speaker: it plays the subwoofer's channel as well
+            if "LFE" in taken:
+                raise Problem("Two speakers are in the same place: subwoofer.")
+            taken["LFE"] = s["sink"]
     if speakers and not {"FL", "FR"} <= set(taken):
         raise Problem("The front needs both sides: one speaker for left and right, or one for each.")
 
 
+def carries_sub(speaker: dict) -> bool:
+    """Whether a subwoofer is plugged into this speaker, so the subwoofer's channel goes to it too."""
+    return bool(speaker.get("sub")) and "LFE" not in ROLES[speaker["role"]]["take"]
+
+
 def layout(speakers: list[dict]) -> list[str]:
     """The channels the speakers cover together, in the usual order."""
-    have = {c for s in speakers for c in ROLES[s["role"]]["take"]}
+    have = {c for s in speakers for c in ROLES[s["role"]]["take"]} | ({"LFE"} if any(carries_sub(s) for s in speakers) else set())
     return [c for c in ORDER if c in have]
 
 
@@ -157,7 +167,10 @@ def carrier_config(number: int, speaker: dict, channels: list[str], mode: str) -
     take = ROLES[speaker["role"]]["take"]
     how = FILLS.get(mode) or FILLS["effect"]
     fill = "same" in how and {"FL", "FR"} <= set(channels) and not {"FL", "FR"} & set(take)
-    needs = list(take) + (["FL", "FR"] if fill else [])
+    # A subwoofer wired to this speaker takes the low notes out of whatever the speaker plays, so ordinary sound needs
+    # nothing extra. Only the subwoofer channel of real surround sound has to be added to the speaker's sound.
+    bass = carries_sub(speaker) and "LFE" in channels
+    needs = list(take) + (["FL", "FR"] if fill else []) + (["LFE"] if bass else [])
     nodes = ['{ type = builtin name = in%s label = copy }' % c for c in needs]
     links = []
 
@@ -185,6 +198,8 @@ def carrier_config(number: int, speaker: dict, channels: list[str], mode: str) -
             parts.append(("low:Out", 1.0))
         elif fill:
             parts += [("inFL:Out", how["middle"]), ("inFR:Out", how["middle"])]
+        if bass:
+            parts.append(("inLFE:Out", 0.7))
         mix("sum" + c, *parts)
     seconds = max(0, min(MAX_DELAY_MS, int(speaker.get("delay_ms", 0)))) / 1000
     sides = take[::-1] if speaker.get("swap") else take       # a stereo pair whose two speakers stand the other way round
@@ -363,6 +378,21 @@ def chime(path: Path, channels: int, sounding: list[int], seconds: float = 24) -
     return _write(path, channels, frames)
 
 
+def rumble(path: Path, channels: int, sounding: list[int], seconds: float = 24) -> Path:
+    """A low hum that comes and goes, for a subwoofer. Small speakers hardly play it."""
+    frames = [[0] * channels for _ in range(int(RATE * seconds))]
+    length, at = int(0.9 * RATE), 0.2
+    while at + 1.0 < seconds:
+        start = int(at * RATE)
+        for i in range(length):
+            fade = min(1, i / (0.08 * RATE), (length - i) / (0.08 * RATE))
+            v = int(15000 * fade * math.sin(2 * math.pi * 55 * i / RATE))
+            for c in sounding:
+                frames[start + i][c] = v
+        at += 1.5
+    return _write(path, channels, frames)
+
+
 def hiss(path: Path, channels: int, sounding: list[int], seconds: float = 24) -> Path:
     """Soft rushing noise in bursts, for matching how loud the speakers are."""
     rng = random.Random(7)
@@ -381,7 +411,7 @@ def hiss(path: Path, channels: int, sounding: list[int], seconds: float = 24) ->
     return _write(path, channels, frames)
 
 
-SOUNDS = {"click": click_track, "chime": chime, "hiss": hiss}
+SOUNDS = {"click": click_track, "chime": chime, "hiss": hiss, "rumble": rumble}
 
 
 # --- Timing with a microphone --------------------------------------------------

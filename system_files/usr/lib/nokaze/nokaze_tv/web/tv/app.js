@@ -430,6 +430,8 @@ const PLACES = [      // where each place sits in the picture of the room, in pe
   ['rear_left', 'Rear left', 13, 79], ['rear', 'Behind you', 50, 82], ['rear_right', 'Rear right', 87, 79],
 ];
 const ms = n => `${n} ms`;
+/* How many speakers stand in the room: a stereo pair is two, and a subwoofer plugged into another speaker is one more. */
+const boxes = u => { const n = u.speakers.reduce((sum, s) => sum + (s.pair ? 2 : 1) + (s.sub && s.role !== 'sub' ? 1 : 0), 0); return `${n} ${n === 1 ? 'speaker' : 'speakers'}`; };
 const stopSound = () => quiet(ask('surround_sound', {what: 'stop'}));
 
 function surroundPage() {
@@ -442,7 +444,7 @@ function surroundPage() {
     return [
       {label: 'Surround sound', value: u.on ? 'On' : 'Off', note: u.on && !u.playing ? 'A front speaker is switched off or out of reach, so sound stays on the TV until it is back.' : 'Off sends sound to the TV alone again. The speakers keep their places.', always: u.on && !u.playing,
         act: () => go('surround_switch', {on: !u.on})},
-      {label: 'Speakers', value: `${n} ${n === 1 ? 'speaker' : 'speakers'}, ${u.shape === 'Stereo' ? 'stereo' : u.shape}`, act: () => push(new Room())},
+      {label: 'Speakers', value: `${boxes(u)}, ${u.shape === 'Stereo' ? 'stereo' : u.shape}`, act: () => push(new Room())},
       {label: 'Timing with a microphone', gap: true, off: !ready, note: 'Each speaker plays short bursts of noise and a plugged-in microphone listens. Sets every delay by itself.', act: () => push(micPage())},
       {label: 'Timing by ear', off: !ready, note: 'You hear a click from two speakers and move one until it sounds like a single click.', act: () => push(new Tune('timing'))},
       {label: 'Loudness of each speaker', off: !ready, act: () => push(new Tune('level'))},
@@ -482,6 +484,7 @@ class Room {
     const all = st.surround.speakers;
     return all.find(s => s.role === id && !s.pair) || (SIDES[id] && all.find(s => s.pair && s.role === SIDES[id][0]));
   }
+  through() { return st.surround.speakers.find(s => s.sub && s.role !== 'sub'); }     // the speaker a subwoofer is plugged into
   where(sink) {
     const s = st.surround.speakers.find(x => x.sink === sink);
     return !s ? '' : s.pair ? `${s.role === 'front' ? 'Front' : 'Rear'}, left and right` : placeName(s.role);
@@ -490,7 +493,7 @@ class Room {
     const u = st.surround, has = r => u.speakers.some(s => s.role === r);
     const need = !u.speakers.length ? 'Start with the front: a TV or soundbar in the middle, or a speaker on each side. A stereo pair counts as one speaker for both sides.'
       : !(has('front') || (has('front_left') && has('front_right'))) ? 'The front needs both sides: a TV or soundbar in the middle, a stereo pair, or one speaker on each side.'
-      : `${u.shape === 'Stereo' ? 'Stereo' : u.shape + ' surround'} with ${u.speakers.length} ${u.speakers.length === 1 ? 'speaker' : 'speakers'}.`;
+      : `${u.shape === 'Stereo' ? 'Stereo' : u.shape.endsWith('.1') && u.shape[0] === '2' ? 'Stereo and a subwoofer' : u.shape + ' surround'} with ${boxes(u)}.`;
     return el('section', {class: 'center room'},
       el('div', {class: 'say'}, el('h1', {}, 'Where the speakers are'),
         el('p', {class: 'lead'}, 'The room from above, with you on the sofa. Go to a place and press OK to put a speaker there.'),
@@ -498,9 +501,10 @@ class Room {
         el('p', {class: 'lead keys'}, 'Back when you are done')),
       el('div', {class: 'plan'}, el('div', {class: 'tv'}, 'TV'), el('div', {class: 'sofa'}, 'You'),
         PLACES.map(([id, name, x, y], n) => {
-          const s = this.at(id), side = s?.pair ? `, ${SIDES[id][1]} one` : '';
+          const wired = id === 'sub' && !this.at(id) && this.through(), s = this.at(id) || wired, side = s?.pair && !wired ? `, ${SIDES[id][1]} one` : '';
           return el('div', {class: 'spot' + (n === this.i ? ' on' : '') + (s ? ' set' : '') + (s && !s.here ? ' away' : ''), style: {left: x + '%', top: y + '%'},
-            onclick: () => { this.i = n; this.pick(); }}, el('i'), el('b', {}, name), el('span', {}, s ? s.label + side + (s.here ? '' : ' (off)') : 'Empty'));
+            onclick: () => { this.i = n; this.pick(); }}, el('i'), el('b', {}, name),
+            el('span', {}, !s ? 'Empty' : (wired ? `Through ${s.label}` : s.label + side) + (s.here ? '' : ' (off)')));
         })));
   }
   key(k) {
@@ -516,10 +520,10 @@ class Room {
     draw();
   }
   /* The sound test of one speaker: it plays, and its own loudness can be set. */
-  hear(sink, label, side) { setTimeout(() => push(new Tune('one', {sink, label, side})), 0); }
+  hear(sink, label, side, low) { setTimeout(() => push(new Tune('one', {sink, label, side, low})), 0); }
   put(o, id) {
     const done = side => { pop(); this.hear(o.sink, o.label, side); };
-    if (!SIDES[id]) return quiet(go('surround_place', {sink: o.sink, role: id}).then(() => done()));
+    if (!SIDES[id]) return quiet(go('surround_place', {sink: o.sink, role: id}).then(() => { pop(); this.hear(o.sink, o.label, undefined, id === 'sub' && 'own'); }));
     const [both, side, other] = SIDES[id];
     choose(o.label, [
       ['one', 'One speaker', 'A single speaker that stands here.'],
@@ -527,9 +531,26 @@ class Room {
     ], null, async v => { await go('surround_place', v === 'pair' ? {sink: o.sink, role: both, pair: true} : {sink: o.sink, role: id}); done(v === 'pair' ? side : undefined); },
     'A pair plays left and right by itself, so it takes both places.');
   }
+  /* The subwoofer: a speaker of its own, or one that is plugged into another speaker and gets its sound through it. */
+  pickSub() {
+    push(new List('Subwoofer', () => {
+      const s = this.at('sub'), w = !s && this.through(), placed = st.surround.speakers.filter(x => x.role !== 'sub');
+      return [
+        s && {label: 'Sound test and loudness', value: `${s.label}, ${Math.round(s.volume * 100)}%`, act: () => this.hear(s.sink, s.label, undefined, 'own')},
+        w && {label: 'Sound test', value: `Through ${w.label}`, act: () => this.hear(w.sink, w.label, undefined, 'wired')},
+        (s || w) && {label: 'Take the subwoofer out', act: async () => { await go(s ? 'surround_place' : 'surround_sub_through', s ? {sink: s.sink, role: null} : {sink: null}); pop(); }},
+        ...placed.filter(x => x !== w).map((x, n) => ({label: `Plugged into ${x.label}`, gap: !!(s || w) && n === 0,
+          note: 'For a subwoofer wired to that speaker. The bass is sent there, and the speaker passes it on.',
+          act: async () => { await go('surround_sub_through', {sink: x.sink}); pop(); this.hear(x.sink, x.label, undefined, 'wired'); }})),
+        ...this.outs.filter(o => !placed.some(x => x.sink === o.sink) && o.sink !== s?.sink).map((o, n) => ({label: o.label, gap: n === 0, value: o.bluetooth ? 'Bluetooth' : '', act: () => this.put(o, 'sub')})),
+        {label: 'Pair a Bluetooth speaker', gap: true, act: () => push(pairSpeakerPage())},
+      ];
+    }, 'A subwoofer with a connection of its own, or one that is plugged into another speaker. For the second kind, give that speaker its place first.'));
+  }
   pick() {
     const [id, name] = PLACES[this.i];
     quiet(this.load());
+    if (id === 'sub') return this.pickSub();
     push(new List(name, () => {
       const s = this.at(id), side = s?.pair ? SIDES[id][1] : undefined;
       return [
@@ -565,7 +586,7 @@ class Tune {
   }
   play() {
     const s = this.now();
-    if (s) quiet(go('surround_sound', this.kind === 'one' ? {what: 'find', sink: s.sink, side: this.only.side}
+    if (s) quiet(go('surround_sound', this.kind === 'one' ? {what: 'find', sink: s.sink, side: this.only.side, low: !!this.only.low}
       : this.kind === 'timing' ? {what: 'timing', sink: s.sink, against: this.ref()?.sink} : {what: 'level', sink: s.sink}));
   }
   gone() { stopSound(); }
@@ -580,9 +601,12 @@ class Tune {
     if (!s) return el('section', {class: 'center tune'}, el('h1', {}, this.kind === 'timing' ? 'Timing by ear' : 'Loudness of each speaker'),
       el('p', {class: 'lead'}, this.kind === 'timing' ? 'This needs a front speaker and at least one more, switched on.' : 'No speaker is switched on.'), el('p', {class: 'lead keys'}, 'Back'));
     if (this.kind === 'one') {
-      const side = this.only.side;
+      const side = this.only.side, low = this.only.low;
+      if (low === 'wired') return el('section', {class: 'center tune'}, el('h1', {}, 'Subwoofer'),
+        el('p', {class: 'lead'}, `A low hum is playing through ${s.label}, which passes it on to the subwoofer. No hum? Check the subwoofer's cable and its own volume knob. How loud it is against the speakers is set on the subwoofer itself.`),
+        el('p', {class: 'lead keys'}, 'OK when done.'));
       return el('section', {class: 'center tune'}, el('h1', {}, s.label + (side ? `, ${side} one` : '')),
-        el('p', {class: 'lead'}, (side ? `Only the ${side} speaker of the pair is playing now. If the sound comes from the other one, go back and choose Swap left and right.` : 'It is playing a sound now, so you can check it is the one that stands here.')
+        el('p', {class: 'lead'}, (low ? 'It is playing a low hum now.' : side ? `Only the ${side} speaker of the pair is playing now. If the sound comes from the other one, go back and choose Swap left and right.` : 'It is playing a sound now, so you can check it is the one that stands here.')
           + ' Set how loud this speaker is.'),
         ...loud(), el('p', {class: 'lead keys'}, 'Left is quieter, right is louder. OK when done.'));
     }
@@ -609,6 +633,7 @@ class Tune {
   key(k) {
     const sets = this.kind === 'one' || this.kind === 'level';      // on these, left and right are the loudness
     if (k === 'back') return pop();
+    if ((k === 'left' || k === 'right') && this.only?.low === 'wired') return;       // nothing to set here: the subwoofer has its own knob
     if (k === 'left' || k === 'right') return this.change(k === 'left' ? -1 : 1, sets);
     if ((k === 'up' || k === 'down') && this.kind === 'timing' && this.now()) return this.change(k === 'down' ? -1 : 1, true);
     if ((k === 'up' || k === 'down') && this.kind === 'late') return this.change(k === 'down' ? -5 : 5);
