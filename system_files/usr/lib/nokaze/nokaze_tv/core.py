@@ -91,6 +91,7 @@ class Core:
         self.opening: str | None = None
         self.failed: dict | None = None         # the last app that closed before its window came
         self.surround = surround.Surround(system.run, self.cache_dir / "sounds")
+        self.listening: dict | None = None      # which speaker the microphone is listening to now
         self.front = HOME
         self.jobs: dict[str, float] = {}
         self.installed: set[str] = set()
@@ -957,13 +958,16 @@ class Core:
     # Surround sound from separate speakers. See surround.py.
 
     def surround_plan(self) -> dict:
-        return self.store.data.setdefault("surround", {"on": False, "late_ms": 0, "speakers": []})
+        return self.store.data.setdefault("surround", {"on": False, "late_ms": None, "fill": "effect", "speakers": []})
 
     def surround_view(self) -> dict:
         plan, here = self.surround_plan(), {s["sink"] for s in self.surround.present}
         speakers = [{**s, "place": surround.ROLES[s["role"]]["name"], "here": s["sink"] in here} for s in plan["speakers"]]
-        return {"on": bool(plan["on"]), "late_ms": int(plan.get("late_ms") or 0), "speakers": speakers,
-                "playing": self.surround.active, "shape": surround.layout_name(surround.layout(plan["speakers"])) if speakers else None}
+        fill = plan.get("fill") if plan.get("fill") in surround.FILLS else "effect"
+        told = self.surround.late_set
+        return {"on": bool(plan["on"]), "late": told if self.surround.active and told is not None else surround.lateness(plan), "speakers": speakers,
+                "playing": self.surround.active, "shape": surround.layout_name(surround.layout(plan["speakers"])) if speakers else None,
+                "fill": fill, "fills": [[k, v["name"]] for k, v in surround.FILLS.items()], "listening": self.listening}
 
     async def loop_surround(self) -> None:
         """Keeps the sound system matching the speaker plan, as speakers are switched on and off."""
@@ -1033,7 +1037,8 @@ class Core:
         self.need_admin()
         what, sink, plan = a.get("what"), a.get("sink"), self.surround_plan()
         if what == "stop":
-            return await self.surround.stop_sound()
+            await self.surround.stop_sound()
+            return await self.surround.keep(plan)
         if what == "find":
             return await self.surround.sound("chime", ["FL", "FR"], ["FL", "FR"], target=str(sink))
         if not self.surround.active:
@@ -1064,10 +1069,61 @@ class Core:
         await self.surround_changed()
 
     async def op_surround_late(self, a):
-        """How late the sound is compared with the picture. Players that ask are told, and hold the picture back."""
+        """Moves how late the sound is said to be against the picture. Players that ask are told, and hold the picture back."""
         self.need_admin()
-        self.surround_plan()["late_ms"] = max(0, min(500, int(a["ms"])))
+        plan = self.surround_plan()
+        front = surround.lateness({**plan, "late_ms": 0})           # what the front speakers are held back by
+        now = self.surround.late_set if self.surround.active and self.surround.late_set is not None else surround.lateness(plan)
+        plan["late_ms"] = max(0, min(500, now + max(-100, min(100, int(a["by"]))) - front))
         await self.surround_changed()
+
+    async def op_surround_fill(self, a):
+        """What speakers other than the front ones do with ordinary stereo sound."""
+        self.need_admin()
+        if a.get("mode") not in surround.FILLS:
+            raise Refused("That isn't one of the choices.")
+        self.surround_plan()["fill"] = a["mode"]
+        await self.surround_changed()
+
+    async def op_surround_mics(self, a):
+        self.need_admin()
+        await self.surround.look()
+        return [{"source": m["source"], "label": m["label"]} for m in self.surround.mics]
+
+    async def op_surround_measure(self, a):
+        """Sets the timing with a microphone: each speaker plays bursts of noise, the microphone listens."""
+        self.need_admin()
+        plan = self.surround_plan()
+        if self.listening:
+            raise Refused("It is listening already.")
+        await self.surround.look()
+        if not any(m["source"] == a.get("source") for m in self.surround.mics):
+            raise Refused("That microphone isn't plugged in.")
+        port = await self.surround.mic_port(str(a["source"]))
+        if not port:
+            raise Refused("That microphone gives no sound.")
+
+        async def tell(step):
+            self.listening = step
+            await self.push()
+
+        before = {s["sink"]: int(s.get("delay_ms", 0)) for s in plan["speakers"]}
+        self.listening = {"label": "", "n": 0, "of": len(plan["speakers"])}
+        try:
+            got = await self.surround.calibrate(plan, port, tell)
+        except surround.Problem as e:
+            raise Refused(str(e)) from e
+        finally:
+            self.listening = None
+        plan["speakers"] = got["speakers"]
+        if got["late_ms"] is not None:
+            plan["late_ms"] = got["late_ms"]
+        await self.surround_changed()
+        slowest = max(got["heard"].values())
+        return {"late": surround.lateness(plan), "speakers": [
+            {"label": s.get("label") or s["sink"], "heard": s["sink"] in got["heard"], "delay_ms": s["delay_ms"],
+             "was_off_ms": slowest - got["heard"][s["sink"]] if s["sink"] in got["heard"] else None,
+             "changed_ms": s["delay_ms"] - before[s["sink"]]} for s in plan["speakers"]]}
 
     async def op_find_speakers(self, a):
         self.need_admin()

@@ -215,7 +215,7 @@ async def main():
             node = names.get(props.get("node.id"))
             if not o.get("type", "").endswith("Port") or not str(props.get("port.name", "")).endswith("_FL"):
                 continue
-            if node not in (surround.SINK, "soiree_take_1", "soiree_give_1", "tv"):
+            if node not in (surround.SINK, surround.DOOR, surround.INNER, "tv"):
                 continue
             for l in (info.get("params") or {}).get("Latency") or []:
                 ms = round(l.get("maxNs", 0) / 1e6 + l.get("maxRate", 0) / 48 + l.get("maxQuantum", 0) * 5.3)
@@ -224,19 +224,16 @@ async def main():
         return "; ".join(f"{k}{v}" for k, v in sorted(out.items()))
 
     plan["speakers"] = [dict(s, delay_ms=100) if s["sink"] == "tv" else s for s in plan["speakers"]]
+    plan["late_ms"] = 40
     await box.keep(plan)
     await box.sound("hiss", channels, channels)
     await asyncio.sleep(2.5)
-    print(f"SOUND lip-sync, front held back 100 ms, nothing said: {await told()}", flush=True)
-
-    async def number(name):
-        return next((o["id"] for o in await dumped() if ((o.get("info") or {}).get("props") or {}).get("node.name") == name), None)
-
-    for name in ("soiree_give_1",):
-        code, out = await sh("pw-cli", "set-param", str(await number(name)), "ProcessLatency", "{ ns = 150000000 }")
-        await asyncio.sleep(1.5)
-        print(f"SOUND lip-sync, after telling {name} it is 150 ms slow: {await told()}", flush=True)
+    print(f"SOUND lip-sync, in detail: {await told()}", flush=True)
+    said = surround.said_late(json.dumps(await dumped())).get(surround.SINK, 0)
+    print(f"SOUND players are told the sound is late: {'yes' if abs(said - 140) <= 12 else 'NO (this version of the sound system cannot)'} - "
+          f"told {said} ms, it is {surround.lateness(plan)} ms", flush=True)
     await box.stop_sound()
+    plan["late_ms"] = 0
 
     # A rear speaker is switched off: the others carry on and nothing loops back.
     rear = next(o["id"] for o in await dumped() if (o.get("info") or {}).get("props", {}).get("node.name") == "rear_l")
@@ -263,7 +260,8 @@ async def main():
     await box.keep(plan)
     await asyncio.sleep(1)
     _, dump = await sh("pw-dump")
-    say("without a front speaker it stands down", surround.own_sink(dump) is None and not box.loops and not box.active)
+    say("without a front speaker it stands down", surround.own_sink(dump) is None and surround.own(dump, surround.INNER) is None
+        and not box.loops and not box.output and not box.active)
     return 1 if failed else 0
 
 

@@ -28,7 +28,8 @@ DEFAULTS = {
     "profiles": [],
     "custom_apps": [],
     "added": [],                        # websites chosen in the app store
-    "surround": {"on": False, "late_ms": 0, "speakers": []},     # speakers: {"sink", "label", "role", "delay_ms", "volume"}
+    # speakers: {"sink", "label", "role", "delay_ms", "volume"}. late_ms None: not set yet, go by what the speakers say.
+    "surround": {"on": False, "late_ms": None, "fill": "effect", "speakers": []},
     "assistant": None,                  # Yuki, once a parent has set her up: {"on", "url", "code", "pin"}
     "remotes": [],
     "usage": {},                        # {"2026-12-25": {"profile id": seconds}}

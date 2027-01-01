@@ -386,6 +386,7 @@ function settings() {
       {label: 'Controllers and TV remote', value: st.controllers.length || 'None', act: () => push(controllersPage())},
       {label: 'Internet', value: netName(), act: () => push(wifiPage())},
       a && {label: 'Picture', value: st.screen ? hz(st.screen.mode) : 'No TV found', act: () => push(picturePage())},
+      a && st.surround && {label: 'Surround sound', value: !st.surround.speakers.length ? 'Set up' : !st.surround.on ? 'Off' : st.surround.playing ? st.surround.shape : 'Waiting for a speaker', act: () => push(surroundPage())},
       a && {label: 'Artwork and screensaver', value: st.collections[st.settings.art_collection], act: () => push(artPage())},
       a && {label: 'App store', value: st.apps.length ? `${st.apps.length} installed` : '', act: () => push(new Store())},
       a && {label: 'Yuki', value: !st.assistant ? 'Not set up' : st.assistant.on ? 'On' : 'Off', act: () => push(yukiPage())},
@@ -420,6 +421,184 @@ function yukiPage() {
       {label: 'Forget Yuki', gap: true, act: () => confirm('Forget Yuki?', 'Her button and address leave Nokaze TV. Nothing changes on her server.', 'Forget', () => go('yuki_forget'))},
     ];
   }, 'Your own assistant, running on your server at home. Nokaze TV opens her page. To talk to her, this box needs a microphone.');
+}
+
+/* Surround sound: separate speakers, such as Bluetooth ones, each with a place in the room. Off until a parent sets it up. */
+const PLACES = [      // where each place sits in the picture of the room, in percent from the left and the top
+  ['front_left', 'Front left', 13, 15], ['front', 'TV or soundbar', 50, 15], ['front_right', 'Front right', 87, 15],
+  ['sub', 'Subwoofer', 13, 43], ['center', 'Centre', 50, 37],
+  ['rear_left', 'Rear left', 13, 87], ['rear', 'Behind you', 50, 91], ['rear_right', 'Rear right', 87, 87],
+];
+const ms = n => `${n} ms`;
+const stopSound = () => quiet(ask('surround_sound', {what: 'stop'}));
+
+function surroundPage() {
+  return new List('Surround sound', () => {
+    const u = st.surround, n = u.speakers.length, ready = u.on && u.playing;
+    if (!n) return [
+      {label: 'Choose the speakers', note: 'A picture of the room opens. Put each speaker in its place.', always: true, act: () => push(new Room())},
+      {label: 'Pair a Bluetooth speaker', act: () => push(pairSpeakerPage())},
+    ];
+    return [
+      {label: 'Surround sound', value: u.on ? 'On' : 'Off', note: u.on && !u.playing ? 'A front speaker is switched off or out of reach, so sound stays on the TV until it is back.' : 'Off sends sound to the TV alone again. The speakers keep their places.', always: u.on && !u.playing,
+        act: () => go('surround_switch', {on: !u.on})},
+      {label: 'Speakers', value: `${n}, ${u.shape === 'Stereo' ? 'stereo' : u.shape}`, act: () => push(new Room())},
+      {label: 'Timing with a microphone', gap: true, off: !ready, note: 'Each speaker plays short bursts of noise and a plugged-in microphone listens. Sets every delay by itself.', act: () => push(micPage())},
+      {label: 'Timing by ear', off: !ready, note: 'You hear a click from two speakers and move one until it sounds like a single click.', act: () => push(new Tune('timing'))},
+      {label: 'Loudness of each speaker', off: !ready, act: () => push(new Tune('level'))},
+      {label: 'Shows and music in stereo', gap: true, value: u.fills.find(f => f[0] === u.fill)[1], note: 'Most streaming is stereo. This decides what the other speakers play then.',
+        act: () => choose('Shows and music in stereo', [
+          ['effect', 'Surround effect', 'The rear speakers play the sound that differs between left and right, so voices stay in front.'],
+          ['same', 'Same on every speaker', 'Every speaker plays the whole sound, like one big speaker around you.'],
+          ['off', 'Front only', 'The other speakers only play when a show or game has real surround sound.']], u.fill, mode => go('surround_fill', {mode}))},
+      {label: 'Sound behind the picture', value: ms(u.late), note: 'Waiting for the slowest speaker makes all sound late. Players that ask are told by how much, so they can hold the picture back.', act: () => push(new Tune('late'))},
+      {label: 'Pair a Bluetooth speaker', gap: true, act: () => push(pairSpeakerPage())},
+    ];
+  }, 'Use several speakers together, each in its place around you. Bluetooth speakers all play a little late, each by its own amount, so they are timed to land together.');
+}
+
+function pairSpeakerPage() {
+  let found = null, busy = false;
+  return new List('Pair a Bluetooth speaker', () => [
+    {label: busy ? 'Searching, about 15 seconds' : 'Search', off: busy, note: 'Put the speaker in pairing mode first. On most, hold the Bluetooth button until its light blinks.', always: true,
+      act: async () => { busy = true; draw(); try { found = await go('find_speakers'); } finally { busy = false; draw(); } }},
+    ...(found || []).map(f => ({label: f.name, value: f.connected ? 'Connected' : f.paired ? 'Pair again' : 'Connect', off: f.connected,
+      act: async () => { toast(`Connecting to ${f.name}.`); await go('pair_speaker', {mac: f.mac}); toast(`${f.name} is paired. Give it a place under Speakers.`); found = null; draw(); }})),
+    found && !found.length && {label: 'Nothing found', off: true},
+  ], 'One Bluetooth radio carries two or three speakers well. For more, use the TV or a cable for the front.');
+}
+
+/* The room from above. Each place takes one speaker. */
+class Room {
+  constructor() { this.i = 1; this.outs = []; this.load(); }
+  async load() { try { this.outs = await ask('surround_outputs'); } catch (e) { toast(e.message); } draw(); }
+  gone() { clearTimeout(this.timer); stopSound(); }
+  at(id) { return st.surround.speakers.find(s => s.role === id); }
+  draw() {
+    const u = st.surround, fronts = ['front', 'front_left', 'front_right'].filter(id => this.at(id));
+    const need = !u.speakers.length ? 'Start with the front: the TV or a soundbar in the middle, or one speaker on each side.'
+      : !(fronts.includes('front') || fronts.length === 2) ? 'The front needs both sides: one speaker in the middle, or one on each side.'
+      : `${u.shape === 'Stereo' ? 'Stereo' : u.shape + ' surround'} with ${u.speakers.length} ${u.speakers.length === 1 ? 'speaker' : 'speakers'}.`;
+    return el('section', {class: 'center room'},
+      el('div', {class: 'say'}, el('h1', {}, 'Where the speakers are'),
+        el('p', {class: 'lead'}, 'The room from above, with you on the sofa. Go to a place and press OK to put a speaker there.'),
+        el('p', {class: 'lead tell'}, need),
+        el('p', {class: 'lead keys'}, 'Back when you are done')),
+      el('div', {class: 'plan'}, el('div', {class: 'tv'}, 'TV'), el('div', {class: 'sofa'}, 'You'),
+        PLACES.map(([id, name, x, y], n) => {
+          const s = this.at(id);
+          return el('div', {class: 'spot' + (n === this.i ? ' on' : '') + (s ? ' set' : '') + (s && !s.here ? ' away' : ''), style: {left: x + '%', top: y + '%'},
+            onclick: () => { this.i = n; this.pick(); }}, el('i'), el('b', {}, name), el('span', {}, s ? s.label + (s.here ? '' : ' (off)') : 'Empty'));
+        })));
+  }
+  key(k) {
+    if (k === 'back') return pop();
+    if (k === 'ok') return this.pick();
+    const [, , x, y] = PLACES[this.i];
+    let best = -1, least = Infinity;
+    PLACES.forEach(([, , px, py], n) => {      // the nearest place in that direction
+      const dx = px - x, dy = py - y, along = {left: -dx, right: dx, up: -dy, down: dy}[k], across = Math.abs(k === 'left' || k === 'right' ? dy : dx);
+      if (n !== this.i && along > 4 && along + across * 2.5 < least) { least = along + across * 2.5; best = n; }
+    });
+    if (best >= 0) this.i = best;
+    draw();
+  }
+  hear(sink, label) {
+    clearTimeout(this.timer);
+    quiet(go('surround_sound', {what: 'find', sink}));
+    toast(`${label} is playing now.`);
+    this.timer = setTimeout(stopSound, 5000);
+  }
+  pick() {
+    const [id, name] = PLACES[this.i];
+    quiet(this.load());
+    push(new List(name, () => {
+      const s = this.at(id), place = r => PLACES.find(p => p[0] === r)?.[1];
+      return [
+        s && {label: 'Play a sound here', value: s.label, act: () => this.hear(s.sink, s.label)},
+        s && {label: 'Take the speaker out', act: async () => { await go('surround_place', {sink: s.sink, role: null}); pop(); }},
+        ...this.outs.filter(o => !s || o.sink !== s.sink).map((o, n) => ({label: o.label, gap: !!s && n === 0, value: this.at(o.role)?.sink === o.sink ? place(o.role) : o.bluetooth ? 'Bluetooth' : '',
+          act: async () => { await go('surround_place', {sink: o.sink, role: id}); pop(); this.hear(o.sink, o.label); }})),
+        !this.outs.length && {label: 'No speakers found', off: true},
+        {label: 'Pair a Bluetooth speaker', gap: true, act: () => push(pairSpeakerPage())},
+      ];
+    }, id === 'front' ? 'One speaker that plays both left and right: the TV’s own speakers, a soundbar or a stereo speaker.'
+      : id === 'rear' ? 'One speaker behind you that plays both rear sides.' : 'Choose the speaker that stands here. It plays a sound so you can check.'));
+  }
+}
+
+/* Setting one thing speaker by speaker with left and right: the timing by ear, the loudness, or how far sound is behind the picture. */
+class Tune {
+  constructor(kind) { this.kind = kind; this.n = 0; this.play(); }
+  ref() { return st.surround.speakers.find(s => s.here && ['front', 'front_left'].includes(s.role)); }
+  list() {
+    const here = st.surround.speakers.filter(s => s.here);
+    return this.kind === 'late' ? [null] : this.kind === 'timing' ? here.filter(s => s.sink !== this.ref()?.sink) : here;
+  }
+  now() { return this.list()[this.n]; }
+  play() {
+    const s = this.now();
+    if (s) quiet(go('surround_sound', this.kind === 'timing' ? {what: 'timing', sink: s.sink, against: this.ref()?.sink} : {what: 'level', sink: s.sink}));
+  }
+  gone() { stopSound(); }
+  draw() {
+    const u = st.surround, s = this.now(), list = this.list(), ref = this.ref();
+    const step = list.length > 1 ? `Speaker ${this.n + 1} of ${list.length}` : '';
+    if (this.kind === 'late') return el('section', {class: 'center tune'}, el('h1', {}, 'Sound behind the picture'),
+      el('p', {class: 'lead'}, 'Players that ask are told the sound is this late, and hold the picture back to match. Raise it if lips move before you hear the words, lower it if the words come first. A microphone sets this by itself.'),
+      el('p', {class: 'big'}, ms(u.late)), el('p', {class: 'lead keys'}, 'Left and right change it. Back when it fits.'));
+    if (!s) return el('section', {class: 'center tune'}, el('h1', {}, this.kind === 'timing' ? 'Timing by ear' : 'Loudness of each speaker'),
+      el('p', {class: 'lead'}, this.kind === 'timing' ? 'This needs a front speaker and at least one more, switched on.' : 'No speaker is switched on.'), el('p', {class: 'lead keys'}, 'Back'));
+    if (this.kind === 'level') return el('section', {class: 'center tune'}, el('h1', {}, s.label), el('p', {class: 'lead'}, `${step ? step + '. ' : ''}${s.place}. It plays a rushing sound. Set each speaker so they all sound equally loud from where you sit.`),
+      el('p', {class: 'big'}, `${Math.round(s.volume * 100)}%`), el('div', {class: 'meter wide'}, el('b', {style: {width: `${s.volume * 100}%`}})),
+      el('p', {class: 'lead keys'}, `Left is quieter, right is louder. OK ${this.n + 1 < list.length ? 'for the next speaker' : 'when done'}.`));
+    const gap = s.delay_ms - (ref?.delay_ms || 0);
+    return el('section', {class: 'center tune'}, el('h1', {}, s.label),
+      el('p', {class: 'lead'}, `${step ? step + '. ' : ''}You hear a click from ${ref.label} and from this speaker. While you hear two clicks, move this one. It is right when they sound like one.`),
+      el('p', {class: 'big'}, gap === 0 ? 'Together' : `${ms(Math.abs(gap))} ${gap > 0 ? 'later' : 'earlier'}`),
+      el('div', {class: 'line'}, el('i', {class: 'ref'}), el('i', {class: 'me', style: {left: `${50 + Math.max(-46, Math.min(46, gap / 8))}%`}}), el('span', {class: 'a'}, 'Earlier'), el('span', {class: 'b'}, 'Later')),
+      el('p', {class: 'lead small'}, u.speakers.map(x => `${x.label} waits ${ms(x.delay_ms)}`).join(', ')),
+      el('p', {class: 'lead keys'}, `Left is earlier, right is later. Up and down take big steps. OK ${this.n + 1 < list.length ? 'for the next speaker' : 'when done'}.`));
+  }
+  async change(by) {
+    if (this.busy) return;
+    const s = this.now(), u = st.surround;
+    this.busy = true;
+    try {
+      if (this.kind === 'late') await go('surround_late', {by: by * 10});
+      else if (this.kind === 'level') await go('surround_volume', {sink: s.sink, volume: s.volume + by * 0.05});
+      else await go('surround_shift', {sink: s.sink, ms: by * 5});
+    } catch (e) { /* the reason is on screen */ } finally { this.busy = false; draw(); }
+  }
+  key(k) {
+    if (k === 'back') return pop();
+    if (k === 'left' || k === 'right') return this.change(k === 'left' ? -1 : 1);
+    if ((k === 'up' || k === 'down') && this.kind !== 'level') return this.change(k === 'down' ? -5 : 5);
+    if (k === 'ok') {
+      if (this.n + 1 >= this.list().length) { pop(); return this.kind === 'late' || toast(this.kind === 'timing' ? 'The timing is saved.' : 'The loudness is saved.'); }
+      this.n++; this.play(); draw();
+    }
+  }
+}
+
+function micPage() {
+  let mics = null, mic = null, result = null, busy = false;
+  const load = async () => { try { mics = await ask('surround_mics'); mic = mics.find(m => m.source === mic?.source) || mics[0] || null; } catch (e) { mics = []; } draw(); };
+  const run = async () => { busy = true; result = null; draw(); try { result = await go('surround_measure', {source: mic.source}); } catch (e) { /* the reason is on screen */ } finally { busy = false; draw(); } };
+  load();
+  return new List('Timing with a microphone', () => {
+    const l = st.surround.listening;
+    if (busy) return [{label: l?.label ? `Listening to ${l.label}` : 'Getting ready', value: l?.n ? `${l.n} of ${l.of}` : '', note: 'Keep the room quiet. Each speaker plays short bursts of noise, about six seconds each.', always: true}];
+    if (!mics) return [{label: 'Looking for a microphone', off: true}];
+    if (!mic) return [{label: 'Look again', note: 'No microphone found. Plug a USB microphone or a webcam into this box.', always: true, act: load}];
+    return [
+      {label: result ? 'Listen again' : 'Start', note: result ? 'A second time shows what is left over. A few ms is as close as it gets.' : 'Takes about six seconds for each speaker.', always: true, act: run},
+      {label: 'Microphone', value: mic.label, off: mics.length < 2, act: () => choose('Microphone', mics.map(m => [m.source, m.label]), mic.source, v => { mic = mics.find(m => m.source === v); })},
+      ...(result ? result.speakers.map((s, n) => ({label: s.label, gap: n === 0, off: true, value: !s.heard ? 'Not heard' : s.delay_ms ? `Waits ${ms(s.delay_ms)}` : 'Slowest, no wait',
+        note: !s.heard ? 'Turn the volume up or move the microphone, then listen again.' : s.changed_ms ? `Changed by ${ms(Math.abs(s.changed_ms))}.` : 'Already right.', always: true})) : []),
+      result && {label: 'Sound behind the picture', value: ms(result.late), off: true},
+    ];
+  }, 'Put the microphone where you sit, and set the volume to where you usually listen. Any USB microphone or webcam works.');
 }
 
 function askName(title, value, act) { push(new Keyboard(title, async v => { await act(v); pop(); }, {value})); }

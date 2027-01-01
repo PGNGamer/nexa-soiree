@@ -161,3 +161,30 @@ button{all:unset;cursor:inherit}
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 /* Squarer screens, such as 4:3 monitors: no room beside the app's description */
 @media (max-aspect-ratio:3/2){.label{bottom:25.6rem}}
+
+/* Surround sound: the room from above, and the screens for timing and loudness */
+.room{flex-direction:row;align-items:center;justify-content:space-between;gap:4rem}
+.room .say{max-width:38rem}
+.room .tell{color:#fff;margin-top:2.4rem}
+.center .keys{color:var(--quiet);font-size:1.45rem;margin-top:2.6rem}
+.plan{position:relative;flex:none;width:54rem;height:50rem;border:.16rem solid rgba(255,255,255,.22);margin-right:3rem}
+.plan .tv{position:absolute;left:36%;right:36%;top:-.16rem;height:1.7rem;background:rgba(255,255,255,.22);font-size:1.05rem;line-height:1.7rem;text-align:center;color:#000;font-weight:650}
+.plan .sofa{position:absolute;left:34%;right:34%;top:57%;height:6.4rem;border:.16rem solid rgba(255,255,255,.22);border-top-width:.9rem;border-radius:0 0 1rem 1rem;display:grid;place-items:center;font-size:1.3rem;color:var(--quiet)}
+.spot{position:absolute;width:15rem;margin:-1.6rem 0 0 -7.5rem;display:flex;flex-direction:column;align-items:center;text-align:center;color:var(--quiet);font-size:1.2rem;line-height:1.25}
+.spot i{width:3.2rem;height:3.2rem;border-radius:50%;border:.18rem dashed rgba(255,255,255,.4);margin-bottom:.5rem;position:relative}
+.spot b{font-weight:500;font-size:1.3rem;color:var(--soft)}
+.spot span{max-width:14rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.spot.set i{border-style:solid;border-color:var(--accent);background:var(--accent)}
+.spot.set b,.spot.set span{color:#fff}
+.spot.away i{background:none}
+.spot.on i::after{content:"";position:absolute;inset:-.75rem;border:.28rem solid #fff;border-radius:50%}
+.spot.on b{color:#fff;font-weight:650}
+.tune .big{font-size:6rem;font-weight:650;letter-spacing:-.02em;line-height:1.1;margin-top:3rem;font-variant-numeric:tabular-nums}
+.tune .small{font-size:1.35rem;color:var(--quiet);margin-top:2.4rem}
+.meter.wide{width:40rem;margin-top:1.6rem}
+.line{position:relative;width:52rem;height:5.2rem;margin-top:1.4rem;border-bottom:.16rem solid rgba(255,255,255,.22)}
+.line i{position:absolute;bottom:-.16rem;width:.3rem;margin-left:-.15rem;transition:left .2s}
+.line .ref{left:50%;height:2.2rem;background:rgba(255,255,255,.5)}
+.line .me{height:3.6rem;background:var(--accent);width:.5rem;margin-left:-.25rem}
+.line span{position:absolute;top:100%;margin-top:.5rem;font-size:1.2rem;color:var(--quiet)}
+.line .a{left:0}.line .b{right:0}
