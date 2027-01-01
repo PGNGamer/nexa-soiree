@@ -156,6 +156,25 @@ async def main():
         code, links = await sh("pw-link", "-l")
         print("SOUND (wiring of the subwoofer channel) " + " ; ".join(l.strip() for l in links.splitlines() if "LFE" in l or "AUX" in l or "UNK" in l)[:900], flush=True)
         print("SOUND (output) " + str(surround.own_sink(await box.look())), flush=True)
+        # Where does it get lost? Listen at the output itself and at the inner output while it plays.
+        import array, signal, wave
+        probe = WORK / "probe.wav"
+        ear = await asyncio.create_subprocess_exec("pw-record", "--target", "0", "-P", "{ node.name=probe_ear }", "--channels", "2", "--channel-map", "AUX0,AUX1",
+                                                   "--rate", "48000", "--format", "s16", str(probe), stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL)
+        await asyncio.sleep(1.5)
+        print("SOUND (probe wires)", await sh("pw-link", f"{surround.SINK}:monitor_LFE", "probe_ear:input_AUX0"), await sh("pw-link", f"{surround.INNER}:monitor_LFE", "probe_ear:input_AUX1"), flush=True)
+        await box.sound("click", with_sub, ["LFE"])
+        await asyncio.sleep(2.5)
+        code, links = await sh("pw-link", "-l")
+        print("SOUND (wiring while it plays) " + " ; ".join(l.strip() for l in links.splitlines() if "LFE" in l)[:1200], flush=True)
+        _, ports = await sh("pw-link", "-o")
+        print("SOUND (test sound's ports) " + " ; ".join(l.strip() for l in ports.splitlines() if "pw-cat" in l)[:400], flush=True)
+        await box.stop_sound()
+        ear.send_signal(signal.SIGINT)
+        await ear.wait()
+        with wave.open(str(probe)) as w:
+            both = array.array("h", w.readframes(w.getnframes()))
+        print(f"SOUND (probe) at the output: {max(map(abs, both[0::2]), default=0)}, at the inner output: {max(map(abs, both[1::2]), default=0)}", flush=True)
     say("a subwoofer wired to a speaker gets its channel through that speaker", with_sub == ["FL", "FR", "LFE", "RL", "RR"]
         and min(got["tvL"], got["tvR"]) > 3000 and max(v for k, v in got.items() if not k.startswith("tv")) < 300, str(got))
     plan["speakers"] = [{k: v for k, v in s.items() if k != "sub"} for s in plan["speakers"]]
