@@ -25,6 +25,6 @@ sleep 1
 echo "SOUND system: $(pipewire --version | tail -1 | tr -s ' '), $(wireplumber --version | tail -1 | tr -s ' ')"
 PYTHONPATH="$here/system_files/usr/lib/nokaze" PYTHONDONTWRITEBYTECODE=1 python3 "$here/ci/sound-check.py" "$work"
 result=$?
-pkill -x pw-loopback; pkill -x pw-record; pkill -x pw-cat; pkill -f "^wireplumber"; pkill -x pipewire-pulse; pkill -x pipewire
+pkill -x pw-loopback; pkill -x pw-record; pkill -x pw-cat; pkill -f "pipewire -c"; pkill -f "^wireplumber"; pkill -x pipewire-pulse; pkill -x pipewire
 rm -rf "$XDG_RUNTIME_DIR"
 exit $result

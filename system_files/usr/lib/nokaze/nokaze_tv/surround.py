@@ -3,18 +3,17 @@
 Each speaker gets a place in the room. Soirée makes one sound output that apps
 play to, and sends each speaker its own part of it. Wireless speakers all play
 a little late, each by a different amount, so every speaker can be held back by
-some milliseconds until they land together. That is set by ear in Settings.
+some milliseconds until they land together. That is set with a microphone, or
+by ear, in Settings.
 
 How it is done, with PipeWire's own tools:
 - `pw-cli` makes one output called "Surround sound" with the channels the
   speakers cover. Apps play to it.
-- Most sound is only stereo, so a small mixer (`pipewire -c` with a filter
-  chain) passes every channel on and adds the front sound to the centre,
-  subwoofer and rear channels. It writes into a second, inner output.
-- One `pw-loopback` per speaker carries that speaker's channels from the inner
-  output to it, with its delay.
-- The sound system is asked to work in small steps (about 5 ms) while this is
-  on, because a delay is only exact to one step.
+- Each speaker gets a carrier: a small `pipewire -c` program with a filter
+  chain. It takes that speaker's channels from the output, holds them back by
+  the speaker's delay, and plays them on the speaker.
+- Most sound is only stereo, so the carriers of the centre, subwoofer and rear
+  speakers also add some of the front sound. That is the fill.
 
 The first half of this file only works things out and touches nothing. The
 `Surround` class at the end runs the tools.
@@ -36,9 +35,9 @@ from pathlib import Path
 log = logging.getLogger("nokaze.surround")
 
 SINK = "soiree_surround"            # the output apps play to
-MIX = "soiree_mix"                  # the inner output the speakers are fed from, after the fill
 ORDER = ["FL", "FR", "FC", "LFE", "RL", "RR"]
-STEP_FRAMES = 256                   # the sound system's step while surround is on: 5.3 ms at 48 kHz
+STEP_FRAMES = 256                   # the sound system's step while surround is on: 5.3 ms at 48 kHz. Carriers can
+                                    # start a step or two apart from each other, so a small step keeps that unheard.
 MAX_DELAY_MS = 600
 RATE = 48000
 
@@ -129,19 +128,22 @@ def lateness(plan: dict) -> int:
 
 
 # Most sound is stereo: streaming sites, music, and browsers even when the output has more
-# channels. Left alone, only the front speakers would play. The mixer passes every channel
-# through and adds the two front channels to the others.
+# channels. Left alone, only the front speakers would play. So the other speakers also get
+# some of the two front channels.
 FILLS = {
     "effect": {"name": "Surround effect", "same": 0.6, "other": -0.4, "delay": 0.012, "middle": 0.5},
     "same": {"name": "Same on every speaker", "same": 1.0, "other": 0.0, "delay": 0.0, "middle": 0.5},
-    "off": {"name": "Front only", "same": 0.0, "other": 0.0, "delay": 0.0, "middle": 0.0},
+    "off": {"name": "Front only"},
 }
 
 
-def mixer_config(channels: list[str], mode: str) -> str:
-    """Settings for the small program between the two outputs."""
+def carrier_config(number: int, speaker: dict, channels: list[str], mode: str) -> str:
+    """Settings for the small program that feeds one speaker: its channels, the fill, its delay."""
+    take = ROLES[speaker["role"]]["take"]
     how = FILLS.get(mode) or FILLS["effect"]
-    nodes = ['{ type = builtin name = in%s label = copy }' % c for c in channels]
+    fill = "same" in how and {"FL", "FR"} <= set(channels) and not {"FL", "FR"} & set(take)
+    needs = list(take) + (["FL", "FR"] if fill else [])
+    nodes = ['{ type = builtin name = in%s label = copy }' % c for c in needs]
     links = []
 
     def mix(name, *parts):
@@ -150,25 +152,28 @@ def mixer_config(channels: list[str], mode: str) -> str:
         nodes.append('{ type = builtin name = %s label = mixer control = { %s } }' % (name, gains))
         links.extend('{ output = "%s" input = "%s:In %d" }' % (source, name, n + 1) for n, (source, _) in enumerate(parts))
 
-    for c in channels:
-        own = (f"in{c}:Out", 1.0)
-        if c in ("FL", "FR") or "FL" not in channels or "FR" not in channels:
-            mix("out" + c, own)
-        elif c in ("RL", "RR"):
+    def late(name, source, seconds):
+        nodes.append('{ type = builtin name = %s label = delay config = { "max-delay" = 2 } control = { "Delay (s)" = %.4f } }' % (name, seconds))
+        links.append('{ output = "%s" input = "%s:In" }' % (source, name))
+
+    for c in take:
+        parts = [(f"in{c}:Out", 1.0)]
+        if fill and c in ("RL", "RR"):
             left, right = (how["same"], how["other"]) if c == "RL" else (how["other"], how["same"])
             mix("fill" + c, ("inFL:Out", left), ("inFR:Out", right))
-            nodes.append('{ type = builtin name = late%s label = delay config = { "max-delay" = 1 } control = { "Delay (s)" = %.3f } }'
-                         % (c, how["delay"]))
-            links.append('{ output = "fill%s:Out" input = "late%s:In" }' % (c, c))
-            mix("out" + c, own, (f"late{c}:Out", 1.0))
-        elif c == "LFE":
+            late("wait" + c, f"fill{c}:Out", how["delay"])
+            parts.append((f"wait{c}:Out", 1.0))
+        elif fill and c == "LFE":
             mix("fillLFE", ("inFL:Out", how["middle"]), ("inFR:Out", how["middle"]))
             nodes.append('{ type = builtin name = low label = bq_lowpass control = { "Freq" = 120.0 "Q" = 0.707 } }')
             links.append('{ output = "fillLFE:Out" input = "low:In" }')
-            mix("outLFE", own, ("low:Out", 1.0))
-        else:
-            mix("out" + c, own, ("inFL:Out", how["middle"]), ("inFR:Out", how["middle"]))
-    places = " ".join(channels)
+            parts.append(("low:Out", 1.0))
+        elif fill:
+            parts += [("inFL:Out", how["middle"]), ("inFR:Out", how["middle"])]
+        mix("sum" + c, *parts)
+    seconds = max(0, min(MAX_DELAY_MS, int(speaker.get("delay_ms", 0)))) / 1000
+    late("outL", f"sum{take[0]}:Out", seconds)          # a speaker with one channel plays it on both of its sides
+    late("outR", f"sum{take[-1]}:Out", seconds)
     return """context.properties = { log.level = 0 }
 context.spa-libs = { audio.convert.* = audioconvert/libspa-audioconvert  support.* = support/libspa-support }
 context.modules = [
@@ -178,7 +183,7 @@ context.modules = [
     { name = libpipewire-module-adapter }
     { name = libpipewire-module-filter-chain
       args = {
-        node.description = "Surround mixer"
+        node.description = "Surround speaker %d"
         filter.graph = {
           nodes = [
             %s
@@ -187,47 +192,20 @@ context.modules = [
             %s
           ]
           inputs = [ %s ]
-          outputs = [ %s ]
+          outputs = [ "outL:Out" "outR:Out" ]
         }
-        capture.props = { node.name = "soiree_mixer_take" target.object = "%s" stream.capture.sink = true audio.position = [ %s ] stream.dont-remix = true node.dont-fallback = true node.dont-reconnect = true }
-        playback.props = { node.name = "soiree_mixer_give" target.object = "%s" audio.position = [ %s ] stream.dont-remix = true node.dont-fallback = true node.dont-reconnect = true }
+        capture.props = { node.name = "soiree_take_%d" target.object = "%s" stream.capture.sink = true audio.position = [ %s ] stream.dont-remix = true node.dont-fallback = true node.dont-reconnect = true }
+        playback.props = { node.name = "soiree_give_%d" target.object = %s audio.position = [ FL FR ] node.dont-fallback = true node.dont-reconnect = true }
       }
     }
 ]
-""" % ("\n            ".join(nodes), "\n            ".join(links), " ".join(f'"in{c}:In"' for c in channels),
-       " ".join(f'"out{c}:Out"' for c in channels), SINK, places, MIX, places)
+""" % (number, "\n            ".join(nodes), "\n            ".join(links), " ".join(f'"in{c}:In"' for c in needs),
+       number, SINK, " ".join(needs), number, json.dumps(speaker["sink"]))
 
 
-def _props(items: dict) -> str:
-    """Settings in the form PipeWire's tools read."""
-    parts = []
-    for key, value in items.items():
-        if isinstance(value, bool):
-            parts.append(f"{key}={'true' if value else 'false'}")
-        elif isinstance(value, list):
-            parts.append(f"{key}=[ {' '.join(value)} ]")
-        else:
-            parts.append(f"{key}={json.dumps(str(value))}")
-    return "{ " + " ".join(parts) + " }"
-
-
-def sink_props(channels: list[str], name: str = SINK) -> str:
-    extra = 'node.description="Surround sound" monitor.channel-volumes=true' if name == SINK else 'node.description="Surround sound, inner" priority.session=0'
-    return ('{ factory.name=support.null-audio-sink node.name="%s" media.class=Audio/Sink audio.position=[ %s ] %s monitor.passthrough=true object.linger=true }'
-            % (name, " ".join(channels), extra))
-
-
-def loop_command(number: int, speaker: dict) -> list[str]:
-    """The command that carries one speaker's channels to it, held back by its delay.
-    If the speaker goes away the carrier stops. It must never fall back to another
-    output: the fallback is the surround output itself, and that would howl."""
-    role = ROLES[speaker["role"]]
-    take = _props({"target.object": MIX, "stream.capture.sink": True, "audio.position": role["take"],
-                   "stream.dont-remix": True, "node.name": f"soiree_take_{number}"})
-    give = _props({"target.object": speaker["sink"], "audio.position": role["give"], "node.dont-fallback": True,
-                   "node.dont-reconnect": True, "node.name": f"soiree_give_{number}"})
-    return ["pw-loopback", "-n", f"soiree-speaker-{number}", f"--capture-props={take}", f"--playback-props={give}",
-            "--delay", f"{speaker.get('delay_ms', 0) / 1000:.3f}"]
+def sink_props(channels: list[str]) -> str:
+    return ('{ factory.name=support.null-audio-sink node.name="%s" node.description="Surround sound" media.class=Audio/Sink '
+            "audio.position=[ %s ] monitor.channel-volumes=true monitor.passthrough=true object.linger=true }" % (SINK, " ".join(channels)))
 
 
 def real_sinks(dump: str) -> list[dict]:
@@ -240,15 +218,15 @@ def real_sinks(dump: str) -> list[dict]:
     for o in objects:
         props = (o.get("info") or {}).get("props") or {}
         name = props.get("node.name")
-        if props.get("media.class") != "Audio/Sink" or not name or name in (SINK, MIX):
+        if props.get("media.class") != "Audio/Sink" or not name or name == SINK:
             continue
         found.append({"id": o["id"], "sink": name, "label": props.get("node.description") or props.get("node.nick") or name,
                       "bluetooth": props.get("device.api") == "bluez5" or name.startswith("bluez_output")})
     return sorted(found, key=lambda s: (s["bluetooth"], s["label"].lower()))
 
 
-def own_sink(dump: str, name: str = SINK) -> dict | None:
-    """One of Soirée's own outputs, if it exists: its number and channels."""
+def own_sink(dump: str) -> dict | None:
+    """Soirée's surround output, if it exists: its number and channels."""
     try:
         objects = json.loads(dump)
     except ValueError:
@@ -256,7 +234,7 @@ def own_sink(dump: str, name: str = SINK) -> dict | None:
     for o in objects:
         info = o.get("info") or {}
         props = info.get("props") or {}
-        if props.get("node.name") == name and props.get("media.class") == "Audio/Sink":
+        if props.get("node.name") == SINK and props.get("media.class") == "Audio/Sink":
             return {"id": o["id"], "channels": [c for c in str(props.get("audio.position", "")).strip("[] ").replace(",", " ").split() if c]}
     return None
 
@@ -422,18 +400,17 @@ class Surround:
 
     def __init__(self, run, folder: Path):
         self.run = run                      # async (program, *args, timeout=) -> (code, output)
-        self.folder = Path(folder)          # where test sounds are written
-        self.loops: dict[str, tuple[asyncio.subprocess.Process, tuple]] = {}
+        self.folder = Path(folder)          # where test sounds and carrier settings are written
+        self.loops: dict[str, tuple[asyncio.subprocess.Process, tuple]] = {}      # one carrier per speaker
         self.active = False                 # whether the surround output is the one apps use now
         self.player: asyncio.Task | None = None
         self.present: list[dict] = []
-        self.numbers: dict[str, int] = {}
-        self.late_set: int | None = None
-        self.volumes: dict[str, tuple] = {}
-        self.mixer: tuple[asyncio.subprocess.Process, tuple] | None = None
-        self.lock = asyncio.Lock()          # one change to the sound system at a time
         self.mics: list[dict] = []
+        self.numbers: dict[str, int] = {}
+        self.volumes: dict[str, tuple] = {}
+        self.plan: dict | None = None
         self.testing = False                # a test sound is playing: nothing is added to it
+        self.lock = asyncio.Lock()          # one change to the sound system at a time
 
     async def look(self) -> str:
         code, out = await self.run("pw-dump", timeout=8)
@@ -446,89 +423,61 @@ class Surround:
             await self._keep(plan)
 
     async def _keep(self, plan: dict | None) -> None:
+        self.plan = plan
         dump = await self.look()
         speakers = (plan or {}).get("speakers") or []
         here = {s["sink"] for s in self.present}
         if not plan or not plan.get("on") or not ready(speakers, here):
             await self.stand_down(dump)
             return
-        channels = layout(speakers)
-        made = False
-        for name in (SINK, MIX):
-            found = own_sink(dump, name)
-            if found and found["channels"] != channels:       # a different set of places: start the outputs afresh
-                await self.stop_mixer()
-                await self.stop_loops()
-                await self.run("pw-cli", "destroy", str(found["id"]), timeout=6)
-                found = None
-            if not found:
-                await self.run("pw-cli", "create-node", "adapter", sink_props(channels, name), timeout=6)
-                made = True
-        if made:
-            dump = await self.look()
-        mine, inner = own_sink(dump), own_sink(dump, MIX)
-        if not mine or not inner:
-            log.warning("The surround output could not be made.")
-            return
-        if made:
-            await self.run("wpctl", "set-volume", str(inner["id"]), "1.0", timeout=6)
+        channels, mine = layout(speakers), own_sink(dump)
+        if mine and mine["channels"] != channels:       # a different set of places: start the output afresh
+            await self.stop_loops()
+            await self.run("pw-cli", "destroy", str(mine["id"]), timeout=6)
+            mine = None
+        if not mine:
+            await self.run("pw-cli", "create-node", "adapter", sink_props(channels), timeout=6)
+            mine = own_sink(await self.look())
+            if not mine:
+                log.warning("The surround output could not be made.")
+                return
         if not self.active:
             await self.run("pw-metadata", "-n", "settings", "0", "clock.force-quantum", str(STEP_FRAMES), timeout=6)
             await self.run("wpctl", "set-default", str(mine["id"]), timeout=6)
-            self.active, self.late_set = True, None
-        late = lateness(plan)
-        if late != self.late_set:       # tells players how late the sound is, so they can hold the picture back
-            await self.run("pw-cli", "set-param", str(mine["id"]), "ProcessLatency", "{ ns = %d }" % (late * 1_000_000), timeout=6)
-            self.late_set = late
+            self.active = True
         ids = {s["sink"]: s["id"] for s in self.present}
+        mode = "off" if self.testing else plan.get("fill") or "effect"
+        self.folder.mkdir(parents=True, exist_ok=True)
         for s in speakers:
             number = self.numbers.setdefault(s["sink"], max(self.numbers.values(), default=0) + 1)
-            want = (s["role"], int(s.get("delay_ms", 0)))
+            text = carrier_config(number, s, channels, mode)
             running = self.loops.get(s["sink"])
-            if running and (running[0].returncode is not None or running[1] != want or s["sink"] not in here):
+            if running and (running[0].returncode is not None or running[1] != text or s["sink"] not in here):
                 await self.stop_loop(s["sink"])
                 running = None
             if not running and s["sink"] in here:
-                proc = await asyncio.create_subprocess_exec(*loop_command(number, s), stdout=asyncio.subprocess.DEVNULL,
+                path = self.folder / f"speaker-{number}.conf"
+                path.write_text(text)
+                proc = await asyncio.create_subprocess_exec("pipewire", "-c", str(path), stdout=asyncio.subprocess.DEVNULL,
                                                             stderr=asyncio.subprocess.DEVNULL)
-                self.loops[s["sink"]] = (proc, want)
+                self.loops[s["sink"]] = (proc, text)
             volume = round(float(s.get("volume", 1.0)), 2)
             if s["sink"] in here and self.volumes.get(s["sink"]) != (ids[s["sink"]], volume):     # a speaker that came back is set again
                 await self.run("wpctl", "set-volume", str(ids[s["sink"]]), f"{volume:.2f}", timeout=6)
                 self.volumes[s["sink"]] = (ids[s["sink"]], volume)
         for sink in [k for k in self.loops if k not in {s["sink"] for s in speakers}]:
             await self.stop_loop(sink)
-        await self.keep_mixer(channels, "off" if self.testing else plan.get("fill") or "effect")
-
-    async def keep_mixer(self, channels: list[str], mode: str) -> None:
-        """The mixer always runs while surround is on: every sound passes through it."""
-        want = (tuple(channels), mode if mode in FILLS else "effect")
-        if self.mixer and (self.mixer[0].returncode is not None or self.mixer[1] != want):
-            await self.stop_mixer()
-        if not self.mixer:
-            self.folder.mkdir(parents=True, exist_ok=True)
-            path = self.folder / "mixer.conf"
-            path.write_text(mixer_config(channels, want[1]))
-            proc = await asyncio.create_subprocess_exec("pipewire", "-c", str(path), stdout=asyncio.subprocess.DEVNULL,
-                                                        stderr=asyncio.subprocess.DEVNULL)
-            self.mixer = (proc, want)
-
-    async def stop_mixer(self) -> None:
-        if self.mixer:
-            proc, self.mixer = self.mixer[0], None
-            await _end(proc)
 
     async def stand_down(self, dump: str = "") -> None:
         """Sound goes back to the ordinary output."""
         await self.stop_sound()
-        await self.stop_mixer()
         await self.stop_loops()
-        found = [f for f in (own_sink(dump, name) for name in (SINK, MIX)) if f] if dump else []
-        if self.active or found:
+        mine = own_sink(dump) if dump else None
+        if self.active or mine:
             await self.run("wpctl", "clear-default", timeout=6)
             await self.run("pw-metadata", "-n", "settings", "0", "clock.force-quantum", "0", timeout=6)
-            for f in found:
-                await self.run("pw-cli", "destroy", str(f["id"]), timeout=6)
+            if mine:
+                await self.run("pw-cli", "destroy", str(mine["id"]), timeout=6)
         self.active, self.volumes = False, {}
 
     async def stop_loop(self, sink: str) -> None:
@@ -550,14 +499,15 @@ class Surround:
         self.player = asyncio.ensure_future(self._play(path, channels, target))
 
     async def plain(self) -> None:
-        """The mixer starts again without the fill, so a test sound stays on the speaker it is sent to."""
+        """The carriers start again without the fill, so a test sound stays on the speaker it is sent to."""
         if self.testing:
             return
         async with self.lock:
             self.testing = True
-            if self.mixer and self.mixer[1][1] != "off":
-                await self.keep_mixer(list(self.mixer[1][0]), "off")
-                await asyncio.sleep(0.8)
+            before = {k: v[1] for k, v in self.loops.items()}
+            await self._keep(self.plan)
+            if before != {k: v[1] for k, v in self.loops.items()}:
+                await asyncio.sleep(1.0)
 
     async def mic_port(self, source: str) -> str | None:
         """Where a microphone's sound comes out."""
