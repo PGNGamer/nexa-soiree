@@ -799,7 +799,7 @@ class MicPlace {
     const front = this.where === 'front';
     return el('section', {class: 'center room'},
       el('div', {class: 'say'}, el('h1', {}, 'Where the microphone is'),
-        el('p', {class: 'lead'}, 'Sound should land together where you sit, so that is the best place for the microphone. It can also stay by the TV: then say how far away you sit, and the timing is worked out for your seat.'),
+        el('p', {class: 'lead'}, 'Sound should land together where you sit, so that is the best place for the microphone, pointing up at the ceiling. It can also stay by the TV: then say how far away you sit, and the timing is worked out for your seat.'),
         el('p', {class: 'lead tell'}, front ? `By the TV. You sit ${feet(this.m)} away.` : 'Where you sit.'),
         el('p', {class: 'lead keys'}, front ? 'Up and down move the microphone. Left and right set the distance. OK to save.' : 'Up and down move the microphone. OK to save.')),
       el('div', {class: 'plan'}, el('div', {class: 'tv'}, 'TV'), el('div', {class: 'sofa'}, 'You'),
@@ -828,8 +828,10 @@ function measurePage() {
     } catch (e) { /* the reason is on screen */ } finally { busy = false; draw(); }
   };
   const pitch = hz => hz >= 1000 ? `${Math.round(hz / 100) / 10} kHz` : `${Math.round(hz)} Hz`;
-  const told = s => !s.heard ? 'Turn the volume up or move the microphone, then measure again.'
+  const told = s => !s.heard ? (s.unclear ? 'The microphone heard it, but not clearly enough to time it. Point the microphone at the ceiling, switch off any surround or voice mode on the speaker itself, and measure again.'
+      : 'The microphone heard nothing from it. Turn it up, and check that this is the microphone you mean and that it is not switched off or turned down on the microphone itself.')
     : [s.changed_ms ? `Timing changed by ${ms(Math.abs(s.changed_ms))}.` : 'Timing was right.',
+      s.by_tone ? 'Its short notes came out unclear, so it was timed from the long tone instead.' : '',
       s.too_quiet ? 'Much quieter than the others: turn it up on the speaker itself.' : '',
       s.noisy ? 'There was other noise every time, so its loudness and room correction were left as they were. Measure again when the room is calm.' : '',
       s.filters === null ? '' : !s.filters ? 'Room correction: nothing needed.' : `Room correction: ${s.filters} ${s.filters === 1 ? 'filter' : 'filters'}, the strongest ${Math.abs(s.biggest[2])} dB ${s.biggest[2] < 0 ? 'down' : 'up'} at ${pitch(s.biggest[0])}.`].filter(Boolean).join(' ');
@@ -849,7 +851,7 @@ function measurePage() {
       result && !result.loudness_set && {label: 'Loudness not set', off: true, always: true,
         note: result.noise ? 'Other noise got in the way for at least one speaker, so the loudness of all was left as it was. Measure again when the room is calm.' : 'By the TV the microphone hears the front speakers louder than you do. Set the loudness under Fine-tune, or measure once from your seat.'},
     ];
-  }, st.surround.mic.where === 'front' ? `The microphone is set as standing by the TV, with your seat ${feet(st.surround.mic.distance_m)} away. Set the volume to where you usually listen.` : 'Put the microphone where you sit, and set the volume to where you usually listen.');
+  }, st.surround.mic.where === 'front' ? `The microphone is set as standing by the TV, with your seat ${feet(st.surround.mic.distance_m)} away. Set the volume to where you usually listen.` : 'Put the microphone where you sit, pointing up at the ceiling so no speaker is favoured, and set the volume to where you usually listen.');
 }
 
 function askName(title, value, act) { push(new Keyboard(title, async v => { await act(v); pop(); }, {value})); }

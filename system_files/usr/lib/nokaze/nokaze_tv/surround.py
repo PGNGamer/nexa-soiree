@@ -206,43 +206,60 @@ def tone_controls(tone) -> list[tuple[str, float]]:
            [(f"tone{side}{name}:Gain", float(gain)) for side in "LR" for (name, _, _, _), gain in zip(TONE, tone)]
 
 
-def carrier_config(number: int, speaker: dict, channels: list[str], mode: str, eq: bool = True, tone=(0, 0, 0)) -> str:
-    """Settings for the small program that feeds one speaker: its channels, the fill, its delay, room correction
-    and the sound character."""
+EQ_SLOTS = 6                        # room-correction filters a carrier has room for (tone.MOST_FILTERS)
+
+
+def carrier_parts(number: int, speaker: dict, channels: list[str], mode: str, eq: bool = True, tone=(0, 0, 0)) -> tuple[str, dict[str, float]]:
+    """The small program that feeds one speaker, in two parts: its settings with every knob at rest, and what each
+    knob is set to. The settings only depend on where the speaker stands, so they stay the same for as long as
+    it stands there. Everything that changes in use is a knob that can be turned while the speaker goes on
+    playing: its delay, the fill, room correction, the sound character. Starting a speaker's program again makes
+    a gap in the sound and can shift its timing by a few ms, so that is kept for when there is no other way."""
     take = ROLES[speaker["role"]]["take"]
     how = FILLS.get(mode) or FILLS["effect"]
-    fill = "same" in how and {"FL", "FR"} <= set(channels) and not {"FL", "FR"} & set(take)
+    filling = "same" in how                             # not with "Front only", and not while a test sound plays
+    can_fill = {"FL", "FR"} <= set(channels) and not {"FL", "FR"} & set(take)
     # A subwoofer wired to this speaker takes the low notes out of whatever the speaker plays, so ordinary sound needs
     # nothing extra. Only the subwoofer channel of real surround sound has to be added to the speaker's sound.
     bass = carries_sub(speaker) and "LFE" in channels
-    needs = list(take) + (["FL", "FR"] if fill else []) + (["LFE"] if bass else [])
+    needs = list(take) + (["FL", "FR"] if can_fill else []) + (["LFE"] if bass else [])
     nodes = ['{ type = builtin name = in%s label = copy }' % c for c in needs]
-    links = []
+    links: list[str] = []
+    knobs: dict[str, float] = {}
+
+    def knob(name, value, rest):
+        """A place in the settings for a value that can be changed later. At rest it holds `rest`."""
+        knobs[name] = round(float(value), 4)
+        return "%.4f" % rest
 
     def mix(name, *parts):
-        """A node that adds its parts up. Each part is (where it comes from, how loud)."""
-        gains = " ".join('"Gain %d" = %.3f' % (n + 1, gain) for n, (_, gain) in enumerate(parts))
+        """A node that adds its parts up. Each part is (where it comes from, how loud); a loudness given as
+        (value, rest) is a knob."""
+        gains = " ".join('"Gain %d" = %s' % (n + 1, knob(f"{name}:Gain {n + 1}", *gain) if isinstance(gain, tuple) else "%.4f" % gain)
+                         for n, (_, gain) in enumerate(parts))
         nodes.append('{ type = builtin name = %s label = mixer control = { %s } }' % (name, gains))
         links.extend('{ output = "%s" input = "%s:In %d" }' % (source, name, n + 1) for n, (source, _) in enumerate(parts))
 
     def late(name, source, seconds):
-        nodes.append('{ type = builtin name = %s label = delay config = { "max-delay" = 2 } control = { "Delay (s)" = %.4f } }' % (name, seconds))
+        nodes.append('{ type = builtin name = %s label = delay config = { "max-delay" = 2 } control = { "Delay (s)" = %s } }'
+                     % (name, knob(f"{name}:Delay (s)", seconds, 0.0)))
         links.append('{ output = "%s" input = "%s:In" }' % (source, name))
 
+    middle = how["middle"] if filling else 0.0
     for c in take:
         parts = [(f"in{c}:Out", 1.0)]
-        if fill and c in ("RL", "RR"):
-            left, right = (how["same"], how["other"]) if c == "RL" else (how["other"], how["same"])
-            mix("fill" + c, ("inFL:Out", left), ("inFR:Out", right))
-            late("wait" + c, f"fill{c}:Out", how["delay"])
+        if can_fill and c in ("RL", "RR"):
+            same, other = (how["same"], how["other"]) if filling else (0.0, 0.0)
+            mix("fill" + c, ("inFL:Out", (same if c == "RL" else other, 0.0)), ("inFR:Out", (other if c == "RL" else same, 0.0)))
+            late("wait" + c, f"fill{c}:Out", how["delay"] if filling else 0.0)
             parts.append((f"wait{c}:Out", 1.0))
-        elif fill and c == "LFE":
-            mix("fillLFE", ("inFL:Out", how["middle"]), ("inFR:Out", how["middle"]))
+        elif can_fill and c == "LFE":
+            mix("fillLFE", ("inFL:Out", (middle, 0.0)), ("inFR:Out", (middle, 0.0)))
             nodes.append('{ type = builtin name = low label = bq_lowpass control = { "Freq" = 120.0 "Q" = 0.707 } }')
             links.append('{ output = "fillLFE:Out" input = "low:In" }')
             parts.append(("low:Out", 1.0))
-        elif fill:
-            parts += [("inFL:Out", how["middle"]), ("inFR:Out", how["middle"])]
+        elif can_fill:
+            parts += [("inFL:Out", (middle, 0.0)), ("inFR:Out", (middle, 0.0))]
         if bass:
             parts.append(("inLFE:Out", 0.7))
         mix("sum" + c, *parts)
@@ -251,27 +268,27 @@ def carrier_config(number: int, speaker: dict, channels: list[str], mode: str, e
     late("outL", f"sum{sides[0]}:Out", seconds)         # a speaker with one channel plays it on both of its sides
     late("outR", f"sum{sides[-1]}:Out", seconds)
     ends = {"L": "outL:Out", "R": "outR:Out"}
-    filters = [f for f in speaker.get("eq") or [] if len(f) == 3] if eq else []
-    if filters:                                         # room correction: a few gentle filters, the same on both sides
-        room = max([0.0] + [float(g) for _, _, g in filters])
-        for side in "LR":                               # first a little quieter, so a filter that lifts can't push past full scale
-            nodes.append('{ type = builtin name = room%s label = mixer control = { "Gain 1" = %.4f } }' % (side, 10 ** (-room / 20)))
-            links.append('{ output = "%s" input = "room%s:In 1" }' % (ends[side], side))
-            ends[side] = f"room{side}:Out"
-            for n, (pitch, sharp, gain) in enumerate(filters):
-                name = f"eq{side}{n}"
-                nodes.append('{ type = builtin name = %s label = bq_peaking control = { "Freq" = %.1f "Q" = %.2f "Gain" = %.1f } }'
-                             % (name, max(20.0, min(20000.0, float(pitch))), max(0.3, min(10.0, float(sharp))), max(-12.0, min(6.0, float(gain)))))
-                links.append('{ output = "%s" input = "%s:In" }' % (ends[side], name))
-                ends[side] = f"{name}:Out"
-    set_to = dict(tone_controls(tone))                  # the sound character: always there, so it can be changed while playing
+    # Room correction: a few gentle filters, the same on both sides. First a little quieter, by as much as the
+    # strongest lift, so that a filter that lifts can't push past full scale.
+    filters = [f for f in speaker.get("eq") or [] if len(f) == 3][:EQ_SLOTS] if eq else []
+    room = max([0.0] + [max(-12.0, min(6.0, float(g))) for _, _, g in filters])
+    set_to = dict(tone_controls(tone))                  # the sound character, after it
     for side in "LR":
-        nodes.append('{ type = builtin name = tone%s label = mixer control = { "Gain 1" = %.4f } }' % (side, set_to[f"tone{side}:Gain 1"]))
-        links.append('{ output = "%s" input = "tone%s:In 1" }' % (ends[side], side))
+        mix("room" + side, (ends[side], (10 ** (-room / 20), 1.0)))
+        ends[side] = f"room{side}:Out"
+        for n in range(EQ_SLOTS):
+            pitch, sharp, gain = filters[n] if n < len(filters) else (1000.0, 1.0, 0.0)
+            name = f"eq{side}{n}"
+            nodes.append('{ type = builtin name = %s label = bq_peaking control = { "Freq" = %s "Q" = %s "Gain" = %s } }' % (
+                name, knob(f"{name}:Freq", max(20.0, min(20000.0, float(pitch))), 1000.0), knob(f"{name}:Q", max(0.3, min(10.0, float(sharp))), 1.0),
+                knob(f"{name}:Gain", max(-12.0, min(6.0, float(gain))), 0.0)))
+            links.append('{ output = "%s" input = "%s:In" }' % (ends[side], name))
+            ends[side] = f"{name}:Out"
+        mix("tone" + side, (ends[side], (set_to[f"tone{side}:Gain 1"], 1.0)))
         ends[side] = f"tone{side}:Out"
         for name, kind, pitch, sharp in TONE:
-            nodes.append('{ type = builtin name = tone%s%s label = %s control = { "Freq" = %.1f "Q" = %.2f "Gain" = %.1f } }'
-                         % (side, name, kind, pitch, sharp, set_to[f"tone{side}{name}:Gain"]))
+            nodes.append('{ type = builtin name = tone%s%s label = %s control = { "Freq" = %.1f "Q" = %.2f "Gain" = %s } }'
+                         % (side, name, kind, pitch, sharp, knob(f"tone{side}{name}:Gain", set_to[f"tone{side}{name}:Gain"], 0.0)))
             links.append('{ output = "%s" input = "tone%s%s:In" }' % (ends[side], side, name))
             ends[side] = f"tone{side}{name}:Out"
     return HEAD + """    { name = libpipewire-module-filter-chain
@@ -293,7 +310,23 @@ def carrier_config(number: int, speaker: dict, channels: list[str], mode: str, e
     }
 ]
 """ % (number, "\n            ".join(nodes), "\n            ".join(links), " ".join(f'"in{c}:In"' for c in needs), ends["L"], ends["R"],
-       number, INNER, " ".join(needs), number, json.dumps(speaker["sink"]))
+       number, INNER, " ".join(needs), number, json.dumps(speaker["sink"])), knobs
+
+
+def with_knobs(settings: str, knobs: dict[str, float]) -> str:
+    """The settings with every knob already turned to its place, for starting a speaker's program."""
+    for name, value in knobs.items():
+        node, control = name.split(":", 1)
+        head = settings.index("name = %s " % node)
+        at = settings.index('"%s" = ' % control, head) + len(control) + 5
+        end = min(i for i in (settings.find(" ", at), settings.find("}", at)) if i >= 0)
+        settings = settings[:at] + "%.4f" % value + settings[end:]
+    return settings
+
+
+def carrier_config(number: int, speaker: dict, channels: list[str], mode: str, eq: bool = True, tone=(0, 0, 0)) -> str:
+    """What a speaker's program is started with: its settings, with every knob turned to its place."""
+    return with_knobs(*carrier_parts(number, speaker, channels, mode, eq, tone))
 
 
 def output_config(channels: list[str]) -> str:
@@ -367,6 +400,24 @@ def own(dump: str, name: str = SINK) -> dict | None:
         if props.get("node.name") == name:
             return {"id": o["id"], "channels": [c for c in str(props.get("audio.position", "")).strip("[] ").replace(",", " ").split() if c]}
     return None
+
+
+KNOBS_AT_ONCE = 10                  # one command takes in about 24 knobs and silently none of a longer list: stay well below
+
+
+def knob_values(dump: str, name: str) -> dict[str, float]:
+    """What the knobs of one of Soirée's programs are set to now, as the sound system reports them."""
+    found: dict[str, float] = {}
+    for o in things(dump) or []:
+        info = o.get("info") or {}
+        if (info.get("props") or {}).get("node.name") != name:
+            continue
+        for part in (info.get("params") or {}).get("Props") or []:
+            listed = part.get("params") or []
+            for key, value in zip(listed[::2], listed[1::2]):
+                if isinstance(key, str) and ":" in key and isinstance(value, (int, float)) and not isinstance(value, bool):
+                    found[key] = float(value)
+    return found
 
 
 def own_sink(dump: str) -> dict | None:
@@ -612,8 +663,81 @@ def arrival(sent, heard, farthest_ms: int = FARTHEST_MS, full: int = 32768) -> t
     sent, heard = np.asarray(sent, dtype=np.float64), np.asarray(heard, dtype=np.float64)
     if not len(sent) or not len(heard) or np.max(np.abs(sent)) < full * 0.0005 or np.max(np.abs(heard)) == 0:
         return None
-    # Looks for the very sound that was sent inside what was heard. Every note adds to the same spike, so the
-    # notes are found even when each one is far quieter than the room.
+    # Two ways of looking. Note by note is the one that holds up with real speakers and microphones: each runs on
+    # a clock of its own, so over the five seconds of notes the sound slides against what was sent by a
+    # millisecond or so, and a Bluetooth speaker's lateness wobbles by more. All at once is the more sensitive
+    # one when nothing slides, so it still gets a say when note by note isn't sure.
+    by_note, at_once = arrival_note_by_note(sent, heard, farthest_ms, np), arrival_at_once(sent, heard, farthest_ms, np)
+    if by_note and by_note[1] >= SURE:
+        return by_note
+    found = [g for g in (at_once, by_note) if g]
+    return max(found, key=lambda g: g[1]) if found else None
+
+
+def note_spans(sent, np) -> list[tuple[int, int]]:
+    """Where each note begins and ends in what was sent."""
+    width = int(0.005 * RATE)
+    smooth = np.convolve(np.abs(sent), np.ones(width) / width, "same")
+    on = smooth > 0.05 * smooth.max()
+    edges = np.flatnonzero(np.diff(np.concatenate(([0], on.astype(np.int8), [0]))))
+    spans: list[list[int]] = []
+    for a, b in zip(edges[::2], edges[1::2]):
+        if spans and a - spans[-1][1] < int(0.02 * RATE):
+            spans[-1][1] = int(b)
+        else:
+            spans.append([int(a), int(b)])
+    return [(max(0, a - width), min(len(sent), b + width)) for a, b in spans if b - a >= int(0.02 * RATE)]
+
+
+def arrival_note_by_note(sent, heard, farthest_ms: int, np) -> tuple[int, float] | None:
+    """Looks for every note by itself and adds up how clearly each was found at every lateness, allowing each
+    note a couple of ms of its own. The answer is the lateness most notes agree on."""
+    spans = note_spans(sent, np)
+    if len(spans) < 3:
+        return None
+    size = 1 << int(np.ceil(np.log2(len(sent) + len(heard))))
+    b = np.fft.rfft(heard - np.mean(heard), size)
+    band = np.clip((np.fft.rfftfreq(size, 1 / RATE) - 200) / 200, 0, 1)         # a room's hum and rumble are left out
+    far, half = int(farthest_ms * RATE / 1000), int(0.002 * RATE)
+    each, total = [], np.zeros(far)
+    for start, end in spans:
+        note = np.zeros(size)
+        note[start:end] = sent[start:end]
+        a = np.fft.rfft(note)
+        power = np.abs(a) ** 2
+        one = np.zeros(size, dtype=np.complex128)
+        one[:size // 2 + 1] = 2 * np.conj(a) * b * band / (power + 0.05 * np.max(power))
+        found = np.abs(np.fft.ifft(one))[:far + half]                            # how clearly this note shows up at every lateness
+        each.append(found[:far])
+        run = np.cumsum(np.concatenate((np.full(half, found[0]), found)))
+        total += (run[2 * half:2 * half + far] - run[:far]) / (2 * half)           # the same, 2 ms either way
+    top, middle = float(np.max(total)), float(np.median(total))
+    spread = 1.4826 * float(np.median(np.abs(total - middle))) + 1e-12
+    if top <= middle:
+        return None
+    first = int(np.argmax(total >= middle + 0.6 * (top - middle)))               # the first arrival, not a louder echo after it
+    low, high = max(0, first - int(0.003 * RATE)), min(far, first + int(0.005 * RATE))
+    peaks = [(int(np.argmax(found[low:high])) + low, float(np.max(found[low:high]))) for found in each]
+    best = max(height for _, height in peaks)
+    agreed = float(np.median([at for at, height in peaks if height >= 0.4 * best]))
+    sure = (top - middle) / spread / 6.0                                         # twelve times the usual wobble is sure
+    # One click in the room looks like one note. So several notes must show up there, each clear of its own noise.
+    there = sum(1 for (_, height), found in zip(peaks, each) if height >= 0.4 * best and height >= 4 * float(np.median(found)))
+    real = there >= max(3, len(spans) // 3) and stands_alone(total - middle, first, np)
+    return int(round(agreed * 1000 / RATE)), sure if real else min(sure, 0.9)
+
+
+def stands_alone(found, at: int, np) -> bool:
+    """Whether the spike at `at` is the only one of its size. The notes as sent line up at one lateness only. A
+    click or a bump against the microphone shows up once for every note instead, as a row of equal spikes."""
+    near = int(0.05 * RATE)                                                       # echoes right behind it belong to it
+    rest = np.concatenate((found[:max(0, at - near)], found[at + near:]))
+    return not len(rest) or float(np.max(found[max(0, at - near):at + near])) >= 2.0 * float(np.max(rest))
+
+
+def arrival_at_once(sent, heard, farthest_ms: int, np, check: bool = True) -> tuple[int, float] | None:
+    """Looks for the whole run of notes as one sound. Every note adds to the same spike, so the notes are found
+    even when each one is far quieter than the room, as long as nothing slid meanwhile."""
     size = 1 << int(np.ceil(np.log2(len(sent) + len(heard))))
     a, b = np.fft.rfft(sent, size), np.fft.rfft(heard - np.mean(heard), size)
     power = np.abs(a) ** 2
@@ -629,7 +753,20 @@ def arrival(sent, heard, farthest_ms: int = FARTHEST_MS, full: int = 32768) -> t
         return None
     first = int(np.argmax(strong >= 0.6 * top))                 # the first arrival, not a louder echo after it
     first += int(np.argmax(strong[first:first + int(0.002 * RATE)]))
-    return int(round(first * 1000 / RATE)), top / (float(np.median(strong)) + 1e-12) / 4.0
+    sure = top / (float(np.median(strong)) + 1e-12) / 4.0
+    real = stands_alone(strong, first, np)
+    spans = note_spans(sent, np) if check and real and sure >= SURE else []
+    if len(spans) >= 4:
+        # One click in the room looks like one note. So every other note, and the notes between them, must each
+        # be found at this same lateness by themselves.
+        for part in (spans[0::2], spans[1::2]):
+            some = np.zeros(len(sent))
+            for start, end in part:
+                some[start:end] = sent[start:end]
+            half = arrival_at_once(some, heard, farthest_ms, np, check=False)
+            if not half or abs(half[0] - round(first * 1000 / RATE)) > 3:
+                real = False
+    return int(round(first * 1000 / RATE)), sure if real else min(sure, 0.9)
 
 
 def arrival_by_loudness(sent, heard, farthest_ms: int = FARTHEST_MS, full: int = 32768) -> tuple[int, float] | None:
@@ -770,10 +907,12 @@ class Surround:
     def __init__(self, run, folder: Path):
         self.run = run                      # async (program, *args, timeout=) -> (code, output)
         self.folder = Path(folder)          # where test sounds and carrier settings are written
-        self.loops: dict[str, tuple] = {}         # one carrier per speaker: (its program, its settings, the same without a sound character)
+        self.loops: dict[str, tuple] = {}         # one carrier per speaker: (its program, its settings, what its knobs are set to)
         self.tone = (0, 0, 0)                     # the sound character of whoever is watching: bass, voices, treble in dB
+        self.heard_level = 0.0                    # how loud the microphone's last recording of timing notes was, 1 is full
         self.sampling = False                     # the piece of music for hearing a sound character is playing
-        self.live_tone = True                     # whether the character can be changed without starting a carrier again
+        self.live = True                          # whether a carrier's knobs are turned while it plays, rather than starting it again
+        self.restarts = 0                         # how often a speaker's program had to be started (again), for the checks
         self.active = False                 # whether the surround output is the one apps use now
         self.player: asyncio.Task | None = None
         self.present: list[dict] = []
@@ -859,15 +998,15 @@ class Surround:
             number = self.numbers.setdefault(s["sink"], max(self.numbers.values(), default=0) + 1)
             eq = plan.get("correct", True) and not self.flat
             tone = (0, 0, 0) if self.testing or self.flat else self.tone          # test sounds are played as they are
-            text = carrier_config(number, s, channels, mode, eq=eq, tone=tone)
-            plain = carrier_config(number, s, channels, mode, eq=eq)
+            settings, knobs = carrier_parts(number, s, channels, mode, eq=eq, tone=tone)
+            text = with_knobs(settings, knobs)
             running = self.loops.get(s["sink"])
-            if running and running[0].returncode is None and running[1] != text and running[2] == plain and s["sink"] in here and self.live_tone:
-                # Only the character differs: set it while the speaker goes on playing, with no gap in the sound.
-                if await self.retone(dump, number, tone):
+            if running and running[0].returncode is None and running[1] == settings and running[2] != knobs and s["sink"] in here and self.live:
+                # Only knobs differ: turn them while the speaker goes on playing. No gap in the sound, and its timing stays.
+                if await self.turn(dump, number, {k: v for k, v in knobs.items() if running[2].get(k) != v}):
                     (self.folder / f"speaker-{number}.conf").write_text(text)
-                    running = self.loops[s["sink"]] = (running[0], text, plain)
-            if running and (running[0].returncode is not None or running[1] != text or s["sink"] not in here):
+                    running = self.loops[s["sink"]] = (running[0], settings, knobs)
+            if running and (running[0].returncode is not None or running[1] != settings or running[2] != knobs or s["sink"] not in here):
                 await self.stop_loop(s["sink"])
                 running = None
             if not running and s["sink"] in here:
@@ -875,7 +1014,8 @@ class Surround:
                 path.write_text(text)
                 proc = await asyncio.create_subprocess_exec("pipewire", "-c", str(path), stdout=asyncio.subprocess.DEVNULL,
                                                             stderr=asyncio.subprocess.DEVNULL)
-                self.loops[s["sink"]] = (proc, text, plain)
+                self.loops[s["sink"]] = (proc, settings, knobs)
+                self.restarts += 1
             volume = round(float(s.get("volume", 1.0)), 2)
             if s["sink"] in here and self.volumes.get(s["sink"]) != (ids[s["sink"]], volume):     # a speaker that came back is set again
                 await self.run("wpctl", "set-volume", str(ids[s["sink"]]), f"{volume:.2f}", timeout=6)
@@ -883,14 +1023,25 @@ class Surround:
         for sink in [k for k in self.loops if k not in {s["sink"] for s in speakers}]:
             await self.stop_loop(sink)
 
-    async def retone(self, dump: list, number: int, tone) -> bool:
-        """Sets the sound character of a running carrier. False when that can't be done, so it is started again instead."""
+    async def turn(self, dump: str, number: int, knobs: dict[str, float]) -> bool:
+        """Turns knobs of a running carrier, and reads them back. False when that can't be done or didn't take,
+        so it is started again instead."""
         node = own(dump, f"soiree_take_{number}")
         if not node:
             return False
-        values = " ".join('"%s" %s' % (name, value) for name, value in tone_controls(tone))
-        code, _ = await self.run("pw-cli", "set-param", str(node["id"]), "Props", "{ params = [ %s ] }" % values, timeout=6)
-        return code == 0
+        items = list(knobs.items())
+        for i in range(0, len(items), KNOBS_AT_ONCE):
+            values = " ".join('"%s" %s' % (name, value) for name, value in items[i:i + KNOBS_AT_ONCE])
+            code, said = await self.run("pw-cli", "set-param", str(node["id"]), "Props", "{ params = [ %s ] }" % values, timeout=6)
+            if code != 0 or "Error" in said or "size 8," in said:       # refused, or the command took none of it in
+                log.warning("Speaker %d: its settings could not be changed while playing (%s). Starting it again.", number, said.strip()[:80])
+                return False
+        _, after = await self.run("pw-dump", timeout=6)
+        now = knob_values(after, f"soiree_take_{number}")
+        wrong = [name for name, value in items if name in now and abs(now[name] - value) > 0.002 + abs(value) * 1e-4]
+        if wrong:
+            log.warning("Speaker %d: %d of %d settings did not take while playing (%s). Starting it again.", number, len(wrong), len(items), ", ".join(wrong[:3]))
+        return not wrong
 
     async def demo(self) -> None:
         """Plays a short piece of music the ordinary way, fill and sound character included, for hearing a character."""
@@ -951,10 +1102,12 @@ class Surround:
             return
         async with self.lock:
             self.testing = True
-            before = {k: v[1] for k, v in self.loops.items()}
+            before, started = {k: v[2] for k, v in self.loops.items()}, self.restarts
             await self._keep(self.plan)
-            if before != {k: v[1] for k, v in self.loops.items()}:
+            if self.restarts != started:
                 await asyncio.sleep(1.0)
+            elif before != {k: v[2] for k, v in self.loops.items()}:
+                await asyncio.sleep(0.4)
 
     async def mic_port(self, source: str) -> str | None:
         """Where a microphone's sound comes out."""
@@ -1027,6 +1180,7 @@ class Surround:
             return None
         sent, heard = both
         got = arrival(sent, heard, full=2 ** 31)
+        self.heard_level = math.sqrt(sum(v * v for v in heard[::8]) / max(1, len(heard[::8]))) / 2 ** 31        # how loud the room was meanwhile
         if not got or got[1] < SURE:      # for the log: was nothing sent, nothing heard, or was it too unclear
             log.warning("Timing notes on %s: sent peak %d, microphone peak %d (of 32768), found %s", "+".join(sounding),
                         max(map(abs, sent), default=0) >> 16, max(map(abs, heard), default=0) >> 16, got)
@@ -1162,6 +1316,9 @@ class Surround:
         levels: dict[str, float] = {}
         unsure: dict[str, list[int]] = {}
         noisy: list[str] = []
+        swept: dict[str, float] = {}
+        by_tone: list[str] = []             # timed from the gliding tone, because the notes were not clear
+        unclear: list[str] = []             # the microphone heard it, but neither sound was clear enough to time it
         try:
             quiet = await self.quiet_of(port)                   # first the room by itself: its own steady noise
             for _ in range(2):                                  # someone was talking just then: wait for a calmer moment
@@ -1184,8 +1341,11 @@ class Surround:
                     got = await self.hear(port, channels, ROLES[s["role"]]["take"])
                     if got and got[1] >= SURE:
                         break
-                if got and got[1] >= SURE:
+                timed = bool(got and got[1] >= SURE)
+                audible = bool(quiet and self.heard_level > 2 * quiet["rms"])
+                if timed:
                     heard[s["sink"]] = got[0]
+                if True:                                        # the gliding tone, also when the notes were not clear: it can time a speaker too
                     sound = None
                     for again in range(3):                      # someone talking, a door: that sweep is thrown away and played again
                         if again and tell:
@@ -1199,14 +1359,26 @@ class Surround:
                         if not new or new.get("other", 0) <= TOO_MUCH_NOISE:
                             break
                         await asyncio.sleep(1.5)
+                    if sound and not timed and not sound.get("clear"):
+                        sound = None        # without the notes, only a tone that is beyond doubt counts as this speaker
+                    if sound:
+                        swept[s["sink"]] = sound["late_ms"]
+                        if not timed:       # one long tone gets through where short notes are swallowed or reshaped by the speaker
+                            heard[s["sink"]] = int(round(sound["late_ms"]))
+                            by_tone.append(s["sink"])
+                            log.info("%s: the notes were not clear (%s), timed from the gliding tone: %d ms", s.get("label") or s["sink"], got, heard[s["sink"]])
                     if sound:                                   # at the volume it has now; worked back to full volume
                         curves[s["sink"]] = sound["bands"]
                         levels[s["sink"]] = sound["level"] - 60 * math.log10(max(0.1, min(1.0, float(s.get("volume", 1.0)))))
                         unsure[s["sink"]] = sound.get("unsure", [])
                         if sound.get("other", 0) > TOO_MUCH_NOISE:
                             noisy.append(s["sink"])             # even the best of three had other noise over it
-                else:
+                if s["sink"] not in heard:
                     missed.append(s["sink"])
+                    if audible:
+                        unclear.append(s["sink"])
+                    log.info("%s was not heard: notes %s, the room %s while it played", s.get("label") or s["sink"], got,
+                             "was louder than by itself" if audible else "was no louder than by itself")
         finally:
             self.testing = self.flat = False
             if mic and before:
@@ -1217,7 +1389,7 @@ class Surround:
             raise Problem("The microphone didn't hear the speakers. Turn the volume up, put the microphone where you sit, and try again.")
         new, late = settle(speakers, at_seat(heard, speakers, plan.get("mic")))
         return {"speakers": new, "late_ms": late, "heard": heard, "missed": missed, "curves": curves, "levels": levels,
-                "unsure": unsure, "noisy": noisy, "room": quiet}
+                "unsure": unsure, "noisy": noisy, "room": quiet, "swept": swept, "by_tone": by_tone, "unclear": unclear}
 
     async def _play(self, path: Path, channels: list[str], target: str, remix: bool = False) -> None:
         proc = None

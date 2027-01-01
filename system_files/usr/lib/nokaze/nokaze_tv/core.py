@@ -1301,6 +1301,7 @@ class Core:
              "was_off_ms": slowest - got["heard"][s["sink"]] if s["sink"] in got["heard"] else None,
              "changed_ms": s["delay_ms"] - before[s["sink"]], "volume": s.get("volume", 1.0), "too_quiet": s["sink"] in quiet,
              "sounded": s["sink"] in got["curves"], "noisy": s["sink"] in noisy,
+             "by_tone": s["sink"] in got.get("by_tone", []), "unclear": s["sink"] in got.get("unclear", []),
              "filters": len(s.get("eq") or []) if s["sink"] in got["curves"] and s["sink"] not in noisy else None,
              "biggest": biggest(s)} for s in plan["speakers"]]}
 

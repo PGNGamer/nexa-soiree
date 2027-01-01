@@ -1465,9 +1465,9 @@ def test_each_speakers_carrier_takes_its_own_channels_and_its_delay():
     rear = surround.carrier_config(2, speaker("bluez_output.AA", "rear_left", 85), channels, "effect")
     assert 'audio.position = [ RL FL FR ]' in rear and '"Delay (s)" = 0.0850' in rear
     assert 'target.object = "bluez_output.AA" audio.position = [ FL FR ]' in rear
-    assert '"Gain 1" = 0.600 "Gain 2" = -0.400' in rear                     # the fill: mostly its own side of the front
+    assert 'name = fillRL label = mixer control = { "Gain 1" = 0.6000 "Gain 2" = -0.4000 }' in rear      # the fill: mostly its own side of the front
     plain = surround.carrier_config(2, speaker("bluez_output.AA", "rear_left", 85), channels, "off")
-    assert 'audio.position = [ RL ]' in plain and "inFL" not in plain          # a test sound stays where it is sent
+    assert 'name = fillRL label = mixer control = { "Gain 1" = 0.0000 "Gain 2" = 0.0000 }' in plain       # a test sound stays where it is sent
     front = surround.carrier_config(1, speaker("tv", "front"), channels, "same")
     assert 'audio.position = [ FL FR ]' in front and "fill" not in front        # the front is never filled from itself
     for text in (rear, plain, front):
@@ -1478,8 +1478,22 @@ def test_each_speakers_carrier_takes_its_own_channels_and_its_delay():
     assert '{ output = "sumFR:Out" input = "outL:In" }' in swapped and '{ output = "sumFL:Out" input = "outR:In" }' in swapped
     one = surround.carrier_config(2, {**speaker("a", "rear_left"), "swap": True}, channels, "off")
     assert '{ output = "sumRL:Out" input = "outL:In" }' in one and '{ output = "sumRL:Out" input = "outR:In" }' in one
-    assert surround.carrier_config(2, speaker("a", "rear_left"), ["FL", "FR", "RL", "RR"], "effect") != \
-        surround.carrier_config(2, speaker("a", "rear_left", 5), ["FL", "FR", "RL", "RR"], "effect")      # a new delay restarts it
+    # A speaker's program only depends on where it stands. Its delay, the fill, room correction and the sound character
+    # are knobs: they are turned while it plays, so the sound has no gap and its timing stays as it was measured.
+    here = lambda s, mode="effect", **more: surround.carrier_parts(2, s, channels, mode, **more)
+    settings, knobs = here(speaker("a", "rear_left"))
+    for other, mode, more in ((speaker("a", "rear_left", 85), "effect", {}), (speaker("a", "rear_left"), "off", {}), (speaker("a", "rear_left"), "same", {}),
+                              ({**speaker("a", "rear_left"), "eq": [[1000, 1.4, -4]]}, "effect", {}), (speaker("a", "rear_left"), "effect", {"tone": (4, 0, 2)}),
+                              ({**speaker("a", "rear_left"), "eq": [[1000, 1.4, -4]]}, "effect", {"eq": False})):
+        assert here(other, mode, **more)[0] == settings
+    assert here(speaker("a", "rear_left", 85))[1] != knobs and here(speaker("a", "rear_left", 85))[1]["outL:Delay (s)"] == 0.085
+    assert {k for k, v in here(speaker("a", "rear_left"), "off")[1].items() if v != knobs[k]} == {"fillRL:Gain 1", "fillRL:Gain 2", "waitRL:Delay (s)"}
+    assert here(speaker("a", "rear_right"))[0] != settings and here({**speaker("a", "rear_left"), "swap": True})[0] == settings      # one channel: nothing to swap
+    assert surround.carrier_parts(1, {**speaker("tv", "front"), "swap": True}, channels, "effect")[0] != surround.carrier_parts(1, speaker("tv", "front"), channels, "effect")[0]
+    assert all(("name = %s " % name.split(":")[0]) in settings and ('"%s" = ' % name.split(":")[1]) in settings for name in knobs)  # every knob exists
+    assert surround.with_knobs(settings, here(speaker("a", "rear_left", 85))[1]) == surround.carrier_config(2, speaker("a", "rear_left", 85), channels, "effect")
+    centre = surround.carrier_parts(3, speaker("c", "center"), ["FL", "FR", "FC", "RL", "RR"], "effect")
+    assert centre[1]["sumFC:Gain 2"] == 0.5 and surround.carrier_parts(3, speaker("c", "center"), ["FL", "FR", "FC", "RL", "RR"], "off")[1]["sumFC:Gain 2"] == 0.0
 
 
 def test_bluetooth_speakers_are_told_apart_from_remotes():
@@ -1869,15 +1883,15 @@ def test_a_speakers_filters_sit_in_its_carrier_and_can_be_left_out():
     channels = ["FL", "FR", "RL", "RR"]
     rear = {**speaker("a", "rear_left", 40), "eq": [[1007.9, 1.4, -4.4], [4031.7, 1.4, 3.0]]}
     text = surround.carrier_config(2, rear, channels, "effect")
-    assert text.count("bq_peaking") == 6 and '"Freq" = 1007.9 "Q" = 1.40 "Gain" = -4.4' in text              # both filters, on both sides
+    assert text.count('"Freq" = 1007.9000 "Q" = 1.4000 "Gain" = -4.4000') == 2 and text.count("name = eq") == 12   # both filters, on both sides; room for six
     assert 'name = roomL label = mixer control = { "Gain 1" = 0.7079 }' in text                               # 3 dB quieter first, so the lift can't clip
     assert '{ output = "outL:Out" input = "roomL:In 1" }' in text and '{ output = "roomL:Out" input = "eqL0:In" }' in text
-    assert '{ output = "eqL1:Out" input = "toneL:In 1" }' in text and text.count("{") == text.count("}")      # then the sound character
+    assert '{ output = "eqL5:Out" input = "toneL:In 1" }' in text and text.count("{") == text.count("}")      # then the sound character
     plain = surround.carrier_config(2, rear, channels, "effect", eq=False)
-    assert plain.count("bq_peaking") == 2 and '{ output = "outL:Out" input = "toneL:In 1" }' in plain                       # while it is measured, and when correction is off
+    assert plain.count('"Freq" = 1000.0000 "Q" = 1.0000 "Gain" = 0.0000') == 12 and 'name = roomL label = mixer control = { "Gain 1" = 1.0000 }' in plain                       # while it is measured, and when correction is off
     assert plain == surround.carrier_config(2, speaker("a", "rear_left", 40), channels, "effect")
     wild = surround.carrier_config(2, {**rear, "eq": [[5, 99, 40]]}, channels, "off")
-    assert '"Freq" = 20.0 "Q" = 10.00 "Gain" = 6.0' in wild                                                   # nothing outside sane bounds reaches the speaker
+    assert '"Freq" = 20.0000 "Q" = 10.0000 "Gain" = 6.0000' in wild                                                   # nothing outside sane bounds reaches the speaker
 
 
 def test_bluetooth_speakers_with_a_place_are_called_until_they_join(tmp_path, monkeypatch):
@@ -1978,11 +1992,11 @@ def test_the_sound_character_sits_in_every_carrier_and_stays_within_bounds(tmp_p
     channels = ["FL", "FR", "RL", "RR"]
     rear = speaker("a", "rear_left", 40)
     plain = surround.carrier_config(2, rear, channels, "effect")
-    assert 'name = toneLbass label = bq_lowshelf control = { "Freq" = 120.0 "Q" = 0.70 "Gain" = 0.0 }' in plain      # always there, at nothing
+    assert 'name = toneLbass label = bq_lowshelf control = { "Freq" = 120.0 "Q" = 0.70 "Gain" = 0.0000 }' in plain   # always there, at nothing
     assert 'name = toneL label = mixer control = { "Gain 1" = 1.0000 }' in plain
     assert 'outputs = [ "toneLtreble:Out" "toneRtreble:Out" ]' in plain and plain.count("{") == plain.count("}")
     cinema = surround.carrier_config(2, rear, channels, "effect", tone=surround.character({"character": "cinema"}))
-    assert '"Gain" = 4.0' in cinema and 'name = toneRtreble label = bq_highshelf control = { "Freq" = 7000.0 "Q" = 0.70 "Gain" = 2.0 }' in cinema
+    assert '"Gain" = 4.0000' in cinema and 'name = toneRtreble label = bq_highshelf control = { "Freq" = 7000.0 "Q" = 0.70 "Gain" = 2.0000 }' in cinema
     assert 'name = toneL label = mixer control = { "Gain 1" = 0.6310 }' in cinema               # 4 dB quieter first: the lift can't push past full scale
     night = dict(surround.tone_controls(surround.character({"character": "night"})))
     assert night["toneL:Gain 1"] == 0.7943 and night["toneRbass:Gain"] == -6.0                   # only the lift counts for that, not the cut
@@ -1994,18 +2008,52 @@ def test_the_sound_character_sits_in_every_carrier_and_stays_within_bounds(tmp_p
     assert list(surround.CHARACTERS)[0] == "natural" and surround.CHARACTERS["natural"][2] == (0, 0, 0)
 
     # Changing it while playing: the running carrier is told, by the names the settings use.
-    said = []
+    said, taken, answer = [], {}, ["Object: size 344, type Spa:Pod:Object:Param:Props"]
+
+    def node(values):
+        listed = [v for pair in values.items() for v in pair]
+        return json.dumps([{"id": 71, "type": "PipeWire:Interface:Node", "info": {"props": {"node.name": "soiree_take_2", "media.class": "Stream/Input/Audio"},
+                            "params": {"Props": [{"volume": 1.0, "params": ["channelmix.disable", False]}, {"params": listed}]}}}])
 
     async def run(*command, timeout=None):
+        if command[0] == "pw-dump":
+            return 0, node(taken)
         said.append(command)
-        return 0, ""
+        if "size 344" in answer[0]:
+            words = command[4].replace("{ params = [ ", "").replace(" ]", "").replace(" }", "").split('" ')
+            names, values = [w.strip('"') for w in words[:-1]], [w.split(' "')[0] for w in words[1:]]
+            taken.update({n: float(v) for n, v in zip([names[0]] + [w.split(' "')[1] for w in words[1:-1]], values)})
+        return 0, answer[0]
     box = surround.Surround(run, tmp_path)
-    dump = json.dumps([{"id": 71, "type": "PipeWire:Interface:Node", "info": {"props": {"node.name": "soiree_take_2", "media.class": "Stream/Input/Audio"}}}])
-    assert go(box.retone(dump, 2, (4, 0, 2))) is True
+    dump = node({})
+    assert go(box.turn(dump, 2, dict(surround.tone_controls((4, 0, 2))))) is True
     assert said[-1][:4] == ("pw-cli", "set-param", "71", "Props")
     assert '"toneLbass:Gain" 4.0' in said[-1][4] and '"toneR:Gain 1" 0.631' in said[-1][4] and '"toneRtreble:Gain" 2.0' in said[-1][4]
+    assert taken["toneLbass:Gain"] == 4.0 and taken["toneR:Gain 1"] == 0.631 and surround.knob_values(node(taken), "soiree_take_2") == taken
+    # Many knobs go in several short commands: one long command is silently not taken in at all.
+    said.clear()
+    everything = surround.carrier_parts(2, {**rear, "eq": [[1007.9, 1.4, -4.4]]}, channels, "off", tone=(1, 2, 3))[1]
+    assert len(everything) > 40 and go(box.turn(dump, 2, everything)) is True
+    assert len(said) == -(-len(everything) // surround.KNOBS_AT_ONCE) and all(c[4].count('" ') <= surround.KNOBS_AT_ONCE for c in said)
+    assert all(abs(taken[k] - v) < 1e-6 for k, v in everything.items())
+    # It reads them back. What didn't take, or a command that took nothing in, means: start that speaker again.
+    taken["eqL0:Gain"] = 0.0
+    real_update, taken_before = dict.update, dict(taken)
+
+    class Stuck(dict):
+        def update(self, *a, **k):
+            pass
+    stuck = Stuck(taken)
+    taken = stuck
+    assert go(box.turn(dump, 2, {"eqL0:Gain": -4.4})) is False
+    taken = taken_before
+    answer[0] = "Object: size 8, type Spa:Pod:Object:Param:Props (262146)"
+    assert go(box.turn(dump, 2, {"toneLbass:Gain": 2.0})) is False
+    answer[0] = 'Error: "set-param: unknown global \'71\'"'
+    assert go(box.turn(dump, 2, {"toneLbass:Gain": 2.0})) is False
+    answer[0] = "Object: size 344, type Spa:Pod:Object:Param:Props"
     assert all(('name = %s ' % name.split(":")[0]) in plain for name, _ in surround.tone_controls((1, 2, 3)))    # every name exists in a carrier
-    assert go(box.retone(dump, 5, (4, 0, 2))) is False                                           # no such carrier: it is started again instead
+    assert go(box.turn(dump, 5, dict(surround.tone_controls((4, 0, 2))))) is False                                           # no such carrier: it is started again instead
 
 
 def test_the_music_for_hearing_a_character_has_lows_voices_and_highs(tmp_path):
@@ -2059,3 +2107,63 @@ def test_each_profile_keeps_its_own_sound_character(tmp_path, monkeypatch):
     core.surround.active = False
     with pytest.raises(c.Refused):
         go(core.op_sound_sample({"on": True}))                               # nothing to hear it through
+
+
+def test_timing_holds_up_when_speaker_and_microphone_run_on_their_own_clocks(tmp_path):
+    np = pytest.importorskip("numpy")
+    import wave
+    from nokaze_tv import tone
+    rate = 48000
+    rng = np.random.default_rng(3)
+
+    def load(path):
+        with wave.open(str(path)) as w:
+            return np.frombuffer(w.readframes(w.getnframes()), dtype="<i2").astype(float)
+    notes, glide = load(surround.pulses(tmp_path / "p.wav", 1, [0])), load(surround.sweep(tmp_path / "s.wav", 1, [0]))
+
+    def room(sent, lag_ms, drift_ppm=0, wander_ms=0.0, level=0.1, noise=0.0, opens_ms=0):
+        """What a microphone hears of `sent`: late, with echoes, sliding and wobbling in time as real clocks do,
+        through a speaker that may mute itself in silence and open slowly when sound comes back."""
+        x = np.concatenate((np.zeros(rate // 2), sent, np.zeros(2 * rate)))
+        played = x
+        if opens_ms:
+            loud = np.convolve(np.abs(x), np.ones(480) / 480, "same") > 0.01 * np.abs(x).max()
+            step = np.where(loud, 1 / (opens_ms * rate / 1000), -1 / (0.05 * rate))
+            gain, g = np.zeros(len(x)), 0.0
+            for i, s in enumerate(step):
+                g = min(1.0, max(0.0, g + s))
+                gain[i] = g
+            played = x * gain
+        t = np.arange(len(x), dtype=float)
+        slide = np.convolve(np.cumsum(rng.standard_normal(len(x))), np.ones(4800) / 4800, "same")
+        slide = slide / (np.abs(slide).max() + 1e-9) * wander_ms * rate / 1000
+        at = t * (1 + drift_ppm * 1e-6) - lag_ms * rate / 1000 + slide
+        y = sum(np.interp(at - late * rate / 1000, t, played, left=0, right=0) * level * loud for late, loud in ((0, 1), (7, 0.5), (19, 0.35), (43, 0.25)))
+        return x, y + noise * 32768 * rng.standard_normal(len(y))
+
+    for lag in (37, 412):
+        # Clocks that differ and a lateness that wobbles, as with any Bluetooth speaker and USB microphone.
+        found = surround.arrival(*room(notes, lag, drift_ppm=300, wander_ms=3, noise=0.01))
+        assert abs(found[0] - lag) <= 4 and found[1] >= 2 * surround.SURE
+        # Very quiet, in a noisy room, but steady: the more sensitive way still finds it.
+        found = surround.arrival(*room(notes, lag, level=0.005, noise=0.01))
+        assert found[0] == lag and found[1] >= surround.SURE
+        # A speaker that opens slowly after silence swallows the start of every short note. The long tone gets through.
+        found = surround.arrival(*room(notes, lag, opens_ms=150, wander_ms=1, drift_ppm=100, noise=0.01, level=0.02))
+        assert found[1] < 2 * surround.SURE and (found[1] < surround.SURE or abs(found[0] - lag) <= 3)      # the notes are barely clear, if at all
+        sent, heard = room(glide, lag, opens_ms=150, wander_ms=1, drift_ppm=100, noise=0.01, level=0.02)
+        by_tone = tone.response(sent / 32768, heard / 32768)
+        assert by_tone["clear"] and abs(by_tone["late_ms"] - lag) <= 3
+    # Noise alone is never taken for a speaker, by the notes or by the tone: hiss, talk, and hum with clicks.
+    x, _ = room(glide, 100)
+    count = len(x)
+    talk = np.fft.rfft(rng.standard_normal(count))
+    talk[(np.fft.rfftfreq(count, 1 / rate) < 200) | (np.fft.rfftfreq(count, 1 / rate) > 3500)] = 0
+    talk = np.fft.irfft(talk, count) * (rng.random(count // 9600 + 1) < 0.5).repeat(9600)[:count]
+    hum = 300 * np.sin(2 * np.pi * 120 * np.arange(count) / rate) + 30 * rng.standard_normal(count)
+    hum[rng.integers(0, count, 6)] += 20000
+    for noise in (300 * rng.standard_normal(count), 3000 * talk / np.abs(talk).max() + 30 * rng.standard_normal(count), hum):
+        got = tone.response(x / 32768, noise / 32768)
+        assert not (got and got["clear"])
+        xn, _ = room(notes, 100)
+        assert surround.arrival(xn, np.resize(noise, len(xn)))[1] < surround.SURE

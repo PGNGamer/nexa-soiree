@@ -39,6 +39,7 @@ DEEPEST, HIGHEST = -9.0, 4.0                            # how far a pitch may be
 WORTH = 2.0                                             # smaller differences than this are left alone
 CLEAR_DB = 6.0                                          # a pitch must stand this far above the room's steady noise to be judged
 LOUDER_DB = 8.0                                         # other noise counts when it is this far above the room's steady noise ...
+CLEAR_FLOOR, CLEAR_ALONE = 25.0, 3.0    # for timing a speaker by the gliding tone alone: over the room's noise, and over any other spike
 STEADY = 2.0                        # a room is steady when its loud moments are at most this many times its quiet ones
 BESIDE_DB = -20.0                                       # ... and not this far below the speaker's own sound
 TOO_MUCH = 0.12                                         # a sweep is thrown away when other noise covers more of it than this share
@@ -113,6 +114,10 @@ def response(sent, heard, rate: int = RATE, quiet: dict | None = None) -> dict |
     floor = float(np.median(np.abs(answer[:span]))) + 1e-15
     if abs(answer[first]) < 12 * floor:
         return None                                     # the sweep did not stand out from the room's noise
+    # Clear enough to time the speaker by, with nothing else to go on? Then the spike must tower over the room's
+    # noise and be the only one of its kind: talk, clicks and hiss alone never made one like that in trials.
+    rest = np.abs(np.concatenate((answer[:max(0, first - int(0.05 * rate))], answer[first + int(0.05 * rate):span])))
+    clear = bool(abs(answer[first]) >= CLEAR_FLOOR * floor and abs(answer[first]) >= CLEAR_ALONE * (float(np.max(rest)) if len(rest) else 0.0))
     start, length = max(0, first - int(0.002 * rate)), int(0.25 * rate)
     part = answer[start:start + length].copy()
     fade = int(0.1 * rate)
@@ -124,7 +129,7 @@ def response(sent, heard, rate: int = RATE, quiet: dict | None = None) -> dict |
         inside = (freq >= centre / 2 ** (1 / 6)) & (freq < centre * 2 ** (1 / 6))
         bands.append(10 * math.log10(float(np.mean(spectrum[inside])) + 1e-30))
     voices = [v for c, v in zip(BANDS, bands) if 450 <= c <= 2300]
-    out = {"bands": [round(v, 2) for v in bands], "level": round(sum(voices) / len(voices), 2), "late_ms": round(first * 1000 / rate, 1)}
+    out = {"bands": [round(v, 2) for v in bands], "level": round(sum(voices) / len(voices), 2), "late_ms": round(first * 1000 / rate, 1), "clear": clear}
     if quiet:
         top = float(np.max(np.abs(sent)))                           # the sweep is one tone: its loudness at every pitch
         out["unsure"] = [i for i, v in enumerate(bands)

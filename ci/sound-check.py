@@ -227,6 +227,7 @@ async def main():
     plan["speakers"] = [dict(s, delay_ms=0) for s in plan["speakers"]]
     await box.keep(plan)
     await asyncio.sleep(2)
+    started = box.restarts
     first = await box.calibrate(plan, "room:monitor_FL")
     raw = first["heard"]
     say("the microphone hears how slow each speaker is", not first["missed"] and len(raw) == 3
@@ -237,12 +238,17 @@ async def main():
     await asyncio.sleep(2.5)
     again = await box.calibrate(plan, "room:monitor_FL")
     spread = max(again["heard"].values()) - min(again["heard"].values()) if again["heard"] else None
+    say("measuring, setting the delays and measuring again never starts a speaker's program again", box.restarts == started, f"started {box.restarts - started} times meanwhile")
     say("after that every speaker arrives together", spread is not None and not again["missed"] and spread <= 2,
         f"now {again['heard']} ms, delays {dict((s['sink'], s['delay_ms']) for s in plan['speakers'])}")
     total = surround.lateness(plan)
     say("and it knows how late the sound is against the picture", abs(total - max(again["heard"].values())) <= 2,
         f"noted {total} ms, measured {max(again['heard'].values())} ms")
 
+    # The long gliding tone can time a speaker too, for one whose short notes come out unclear. Both ways must agree.
+    both_ways = {n: (first["heard"].get(n), first.get("swept", {}).get(n)) for n in names}
+    say("the long tone alone gives the same timing as the notes", all(a is not None and b is not None and abs(a - b) <= 2 for a, b in both_ways.values()) and not first.get("by_tone"),
+        f"notes and tone, in ms: {both_ways}")
     # The same run hears how loud each speaker is and how it sounds, and sets loudness and room correction from that.
     from nokaze_tv import tone
     levels, curves = first["levels"], first["curves"]
@@ -268,10 +274,10 @@ async def main():
 
     # The sound character: more bass and less treble, set while the speakers go on playing.
     await box.keep(plan)
-    await asyncio.sleep(3)
+    await asyncio.sleep(5)                      # the speakers' programs start again here: let them settle before the tone's low start
     front = surround.ROLES[by["tv"]["role"]]["take"]
     as_made = await box.sound_of("room:monitor_FL", channels, front)
-    running = {k: v[0].pid for k, v in box.loops.items()}
+    running, started = {k: v[0].pid for k, v in box.loops.items()}, box.restarts
     box.tone = (6, 0, -6)
     await box.keep(plan)
     await asyncio.sleep(1.5)
@@ -281,17 +287,17 @@ async def main():
     tilt = lambda s, low, high: around(s, low, high) - around(s, 700, 1400)
     bass = tilt(shaped, 45, 70) - tilt(as_made, 45, 70) if as_made and shaped else None
     treble = tilt(shaped, 7500, 10500) - tilt(as_made, 7500, 10500) if as_made and shaped else None       # just above where the highs begin to turn
-    say("a sound character is set while the speakers go on playing", running == still and len(still) == 3, f"speaker programs before {sorted(running.values())}, after {sorted(still.values())}")
+    say("a sound character is set while the speakers go on playing", running == still and len(still) == 3 and box.restarts == started, f"speaker programs before {sorted(running.values())}, after {sorted(still.values())}")
     say("and it is heard: more bass, less treble", bass is not None and 4.5 <= bass <= 6.5 and -6.5 <= treble <= -2.5,
         f"asked for +6 dB of bass and -6 dB of treble, heard {bass and round(bass, 1)} and {treble and round(treble, 1)} dB")
-    box.live_tone = False                       # the other way, for sound systems that can't: the speakers are started again
+    box.live = False                            # the other way, for sound systems that can't: the speakers are started again
     box.tone = (0, 0, 0)
     await box.keep(plan)
     await asyncio.sleep(3)
     back = await box.sound_of("room:monitor_FL", channels, front)
     say("and taken away again it sounds as it was made", bool(back and as_made) and abs(tilt(back, 45, 70) - tilt(as_made, 45, 70)) <= 1 and abs(around(back, 700, 1400) - around(as_made, 700, 1400)) <= 1,
         f"bass {back and as_made and round(tilt(back, 45, 70) - tilt(as_made, 45, 70), 1)} dB off, loudness {back and as_made and round(around(back, 700, 1400) - around(as_made, 700, 1400), 1)} dB off")
-    box.live_tone = True
+    box.live = True
     # Keeping in time while something plays: no test sound, only a "film" from an app. First everything is in time,
     # then the rear left speaker is set 30 ms late, as if it had reconnected with a different lateness.
     import random
