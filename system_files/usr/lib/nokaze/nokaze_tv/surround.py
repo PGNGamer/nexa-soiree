@@ -29,7 +29,9 @@ import json
 import logging
 import math
 import random
+import re
 import signal
+import statistics
 import struct
 import sys
 import wave
@@ -437,46 +439,73 @@ SOUNDS = {"click": click_track, "chime": chime, "hiss": hiss, "rumble": rumble}
 # until the bursts line up gives how late that speaker is. The microphone's own slowness is
 # the same for every speaker, so it drops out when speakers are compared.
 
-PULSES = [0.30, 0.52, 0.93, 1.21, 1.77, 2.06, 2.64, 3.05, 3.31, 3.86]      # uneven, so only one shift lines them up
-SURE = 2.0                          # how much better the best shift must be than any other
+PULSES = [0.30, 0.52, 0.93, 1.21, 1.77, 2.06, 2.64, 3.05, 3.31, 3.86, 4.15, 4.71, 4.93, 5.42]     # uneven, so only one shift lines them up
+SURE = 2.0                          # how far the bursts must stand out from everything else the microphone hears
 FARTHEST_MS = 1100                  # the most lateness that is looked for
 
 
-def pulses(path: Path, channels: int, sounding: list[int]) -> Path:
+def pulses(path: Path, channels: int, sounding: list[int], level: int = 20000) -> Path:
     rng = random.Random(11)
     frames = [[0] * channels for _ in range(int(RATE * (PULSES[-1] + 0.3)))]
     length, edge = int(0.03 * RATE), int(0.001 * RATE)
     for at in PULSES:
         start = int(at * RATE)
         for i in range(length):
-            v = int(20000 * min(1, i / edge, (length - i) / edge) * rng.uniform(-1, 1))
+            v = int(level * min(1, i / edge, (length - i) / edge) * rng.uniform(-1, 1))
             for c in sounding:
                 frames[start + i][c] = v
     return _write(path, channels, frames)
 
 
-def loudness(samples) -> list[int]:
-    """How loud it is in each millisecond."""
+def loudness(samples, sharp: bool = False) -> list[int]:
+    """How loud it is in each millisecond. `sharp` listens only to the hiss in the sound, which the
+    test bursts are full of and a room's hum and rumble are not."""
     step = RATE // 1000
+    if sharp:
+        samples = [b - a for a, b in zip(samples, samples[1:])]
     return [sum(map(abs, samples[i:i + step])) for i in range(0, len(samples) - step + 1, step)]
 
 
-def arrival(sent, heard, farthest_ms: int = FARTHEST_MS) -> tuple[int, float] | None:
-    """How many ms after `sent` the same bursts show up in `heard`, and how sure that is
-    (2 and up is trustworthy). None when one of them is silent."""
-    a, b = loudness(sent), loudness(heard)
-    rise_a = [max(0, a[i] - a[i - 2]) for i in range(2, len(a))]        # where the sound jumps up: the start of a burst
+def arrival(sent, heard, farthest_ms: int = FARTHEST_MS, full: int = 32768) -> tuple[int, float] | None:
+    """How many ms after `sent` the same bursts show up in `heard`, and how sure that is (SURE and up
+    is trustworthy). None when one of them is silent. `full` is the largest value a sample can have.
+
+    It listens in two ways. The sensitive one finds bursts that are far quieter than the room's own
+    noise; the exact one gives the millisecond when the bursts are clear."""
+    a = loudness(sent)
+    top = max(a, default=0)
+    if top < full * (RATE // 1000) * 0.0005:      # what was sent is clean, so it may be very quiet: a low volume is fine
+        return None
+    b = loudness(heard, sharp=True)
+    if len(b) < 200 or max(b) == 0:
+        return None
+    # Sensitive: for every possible lateness, add up how loud the microphone was over all the moments a burst
+    # was being sent. Fourteen bursts together stand out where a single one is lost in the noise.
+    floor = statistics.median(b)
+    above = [v - floor for v in b]
+    during = [i for i, v in enumerate(a) if v > top * 0.25]
+    lags = range(min(farthest_ms, len(above) - during[-1] - 1))
+    if len(lags) < 200:
+        return None
+    sums = [sum(above[i + lag] for i in during) for lag in lags]
+    best = max(lags, key=sums.__getitem__)
+    rest = [v for lag, v in enumerate(sums) if abs(lag - best) > 70]
+    if sums[best] <= 0 or len(rest) < 50:
+        return None
+    sure = (sums[best] - statistics.fmean(rest)) / (statistics.pstdev(rest) or 1e-9) / 2.5     # five times the usual wobble is sure
+    near = [lag for lag in lags if abs(lag - best) <= 30 and sums[lag] >= sums[best] * 0.6]
+    rough = sum(lag * sums[lag] for lag in near) / sum(sums[lag] for lag in near)
+    # Exact: line up the moments where the sound jumps up, the start of each burst.
+    rise_a = [max(0, a[i] - a[i - 2]) for i in range(2, len(a))]
     rise_b = [max(0, b[i] - b[i - 2]) for i in range(2, len(b))]
-    top = max(rise_a, default=0)
-    if top < 2000 or max(rise_b, default=0) == 0:
-        return None
-    marks = [(i, v) for i, v in enumerate(rise_a) if v > top * 0.25]
-    scores = [sum(v * rise_b[i + lag] for i, v in marks if i + lag < len(rise_b)) for lag in range(farthest_ms)]
-    best = max(range(len(scores)), key=scores.__getitem__)
-    if scores[best] <= 0:
-        return None
-    other = max((v for lag, v in enumerate(scores) if abs(lag - best) > 40), default=0)
-    return best, (scores[best] / other if other else 99.0)
+    marks = [(i, v) for i, v in enumerate(rise_a) if v > max(rise_a) * 0.25]
+    scores = [sum(v * rise_b[i + lag] for i, v in marks if i + lag < len(rise_b)) for lag in lags]
+    fine = max(lags, key=scores.__getitem__)
+    other = max((v for lag, v in enumerate(scores) if abs(lag - fine) > 40), default=0)
+    clear = scores[fine] / other if other else 99.0
+    if clear >= SURE and abs(fine - rough) <= 20:
+        return fine, max(clear, sure)
+    return round(rough), sure
 
 
 def settle(speakers: list[dict], heard: dict[str, int]) -> tuple[list[dict], int | None]:
@@ -492,6 +521,45 @@ def settle(speakers: list[dict], heard: dict[str, int]) -> tuple[list[dict], int
         s["delay_ms"] = max(0, min(MAX_DELAY_MS, int(s.get("delay_ms", 0)) - low))
     front = [s["delay_ms"] for s in out if s["sink"] in heard and {"FL", "FR"} & set(ROLES[s["role"]]["take"])]
     return out, (max(0, min(500, slowest - low - max(front))) if front else None)
+
+
+def playing(dump: str) -> bool:
+    """Whether an app is playing sound right now. Soirée's own carriers and test sounds don't count."""
+    for o in things(dump) or []:
+        info = o.get("info") or {}
+        props = info.get("props") or {}
+        if (props.get("media.class") == "Stream/Output/Audio" and info.get("state") == "running"
+                and not str(props.get("node.name", "")).startswith("soiree_")):
+            return True
+    return False
+
+
+def moved(old: list[dict], new: list[dict], least_ms: int = 8) -> dict[str, int]:
+    """Which speakers a fresh measurement would move, and by how many ms. Nothing when every
+    change is smaller than can be heard: then the timing is left alone."""
+    was = {s["sink"]: int(s.get("delay_ms", 0)) for s in old}
+    changes = {s["sink"]: int(s.get("delay_ms", 0)) - was.get(s["sink"], 0) for s in new}
+    return {k: v for k, v in changes.items() if v} if any(abs(v) >= least_ms for v in changes.values()) else {}
+
+
+MS_PER_METRE = 1000 / 343           # sound takes about 2.9 ms for every metre
+
+
+def seat_ms(mic: dict | None) -> float:
+    """How long sound takes from the TV to the seat, when the microphone stands by the TV. 0 when it is at the seat."""
+    if not mic or mic.get("where") != "front":
+        return 0.0
+    return max(0.5, min(12.0, float(mic.get("distance_m") or 2.5))) * MS_PER_METRE
+
+
+def at_seat(heard: dict[str, int], speakers: list[dict], mic: dict | None) -> dict[str, int]:
+    """What a microphone by the TV heard, as it is at the seat. Up there the front speakers are heard too
+    early and the rear ones too late, each by the time sound takes from the TV to the seat."""
+    way = seat_ms(mic)
+    if not way:
+        return dict(heard)
+    rear = {s["sink"] for s in speakers if {"RL", "RR"} & set(ROLES[s["role"]]["take"])}
+    return {sink: int(round(ms - way if sink in rear else ms + way)) for sink, ms in heard.items()}
 
 
 def microphones(dump: str) -> list[dict]:
@@ -695,7 +763,7 @@ class Surround:
         quiet = {"stdout": asyncio.subprocess.DEVNULL, "stderr": asyncio.subprocess.DEVNULL}
         ear = await asyncio.create_subprocess_exec(
             "pw-record", "--target", "0", "-P", "{ node.name=soiree_ear }", "--channels", "2", "--channel-map", "AUX0,AUX1",
-            "--rate", str(RATE), "--format", "s16", str(out), **quiet)
+            "--rate", str(RATE), "--format", "s32", str(out), **quiet)
         try:
             wires = ((f"{INNER}:monitor_{sounding[0]}", "soiree_ear:input_AUX0"), (port, "soiree_ear:input_AUX1"))
             for _ in range(16):                     # the recorder takes a moment to show up, longer on a busy box
@@ -725,19 +793,76 @@ class Surround:
                     ear.kill()
         try:
             with wave.open(str(out)) as w:
-                if w.getnchannels() != 2 or w.getsampwidth() != 2:
+                if w.getnchannels() != 2 or w.getsampwidth() != 4 or array.array("i").itemsize != 4:
                     return None
-                both = array.array("h", w.readframes(w.getnframes()))
+                both = array.array("i", w.readframes(w.getnframes()))
         except (OSError, EOFError, wave.Error):
             return None
+        finally:
+            out.unlink(missing_ok=True)         # what the microphone heard is not kept
         if sys.byteorder == "big":
             both.byteswap()
         sent, heard = both[0::2], both[1::2]
-        got = arrival(sent, heard)
+        got = arrival(sent, heard, full=2 ** 31)
         if not got or got[1] < SURE:      # for the log: was nothing sent, nothing heard, or was it too unclear
-            log.warning("Listening for %s: sent peak %d, microphone peak %d, found %s", "+".join(sounding),
-                        max(map(abs, sent), default=0), max(map(abs, heard), default=0), got)
+            log.warning("Listening for %s: sent peak %d, microphone peak %d (of 32768), found %s", "+".join(sounding),
+                        max(map(abs, sent), default=0) >> 16, max(map(abs, heard), default=0) >> 16, got)
         return got
+
+    async def listen(self, port: str, seconds: float = 12) -> tuple | None:
+        """Records what is playing, as it is sent to the speakers (left, right) and as the microphone hears it.
+        Gives three lists of numbers, or None. Nothing is played for this, and the recording is not kept."""
+        try:
+            import numpy as np
+        except ImportError:
+            return None
+        self.folder.mkdir(parents=True, exist_ok=True)
+        out = self.folder / "room.wav"
+        out.unlink(missing_ok=True)
+        quiet = {"stdout": asyncio.subprocess.DEVNULL, "stderr": asyncio.subprocess.DEVNULL}
+        mic = next((m for m in self.mics if port.startswith(m["source"] + ":")), None)
+        before = None
+        ear = await asyncio.create_subprocess_exec(
+            "pw-record", "--target", "0", "-P", "{ node.name=soiree_ear }", "--channels", "3", "--channel-map", "AUX0,AUX1,AUX2",
+            "--rate", str(RATE), "--format", "s32", str(out), **quiet)
+        try:
+            if mic:
+                _, said = await self.run("wpctl", "get-volume", str(mic["id"]), timeout=6)
+                found = re.search(r"Volume:\s*([0-9.]+)", said)
+                before = (found.group(1) if found else "1.0", "MUTED" in said)
+                await self.run("wpctl", "set-mute", str(mic["id"]), "0", timeout=6)
+                await self.run("wpctl", "set-volume", str(mic["id"]), "1.0", timeout=6)
+            for _ in range(16):
+                await asyncio.sleep(0.25)
+                _, there = await self.run("pw-link", "-i", timeout=6)
+                if "soiree_ear:input_AUX2" in there:
+                    break
+            for a, b in ((f"{INNER}:monitor_FL", "soiree_ear:input_AUX0"), (f"{INNER}:monitor_FR", "soiree_ear:input_AUX1"), (port, "soiree_ear:input_AUX2")):
+                code, _ = await self.run("pw-link", a, b, timeout=6)
+                if code != 0:
+                    return None
+            await asyncio.sleep(seconds + 0.5)
+        finally:
+            if ear.returncode is None:
+                ear.send_signal(signal.SIGINT)
+                try:
+                    await asyncio.wait_for(ear.wait(), 4)
+                except asyncio.TimeoutError:
+                    ear.kill()
+            if mic and before:
+                await self.run("wpctl", "set-volume", str(mic["id"]), before[0], timeout=6)
+                if before[1]:
+                    await self.run("wpctl", "set-mute", str(mic["id"]), "1", timeout=6)
+        try:
+            with wave.open(str(out)) as w:
+                if w.getnchannels() != 3 or w.getsampwidth() != 4:
+                    return None
+                all3 = np.frombuffer(w.readframes(w.getnframes()), dtype="<i4").astype(np.float64) / 2 ** 31
+        except (OSError, EOFError, wave.Error):
+            return None
+        finally:
+            out.unlink(missing_ok=True)         # what the microphone heard is not kept
+        return all3[0::3], all3[1::3], all3[2::3]
 
     async def calibrate(self, plan: dict, port: str, tell=None) -> dict:
         """Listens to each speaker in turn through a microphone. Changes nothing itself: it returns
@@ -747,6 +872,14 @@ class Surround:
             raise Problem("Switch surround sound on first.")
         await self.stop_sound(keep_testing=True)
         await self.plain()
+        mic = next((m for m in self.mics if port.startswith(m["source"] + ":")), None)
+        before = None
+        if mic:                             # the microphone listens at its highest setting, and gets its own back afterwards
+            _, said = await self.run("wpctl", "get-volume", str(mic["id"]), timeout=6)
+            found = re.search(r"Volume:\s*([0-9.]+)", said)
+            before = (found.group(1) if found else "1.0", "MUTED" in said)
+            await self.run("wpctl", "set-mute", str(mic["id"]), "0", timeout=6)
+            await self.run("wpctl", "set-volume", str(mic["id"]), "1.0", timeout=6)
         speakers = plan.get("speakers") or []
         channels, here = layout(speakers), {s["sink"] for s in self.present}
         heard, missed = {}, []
@@ -766,9 +899,13 @@ class Surround:
                     missed.append(s["sink"])
         finally:
             self.testing = False
+            if mic and before:
+                await self.run("wpctl", "set-volume", str(mic["id"]), before[0], timeout=6)
+                if before[1]:
+                    await self.run("wpctl", "set-mute", str(mic["id"]), "1", timeout=6)
         if not heard:
             raise Problem("The microphone didn't hear the speakers. Turn the volume up, put the microphone where you sit, and try again.")
-        new, late = settle(speakers, heard)
+        new, late = settle(speakers, at_seat(heard, speakers, plan.get("mic")))
         return {"speakers": new, "late_ms": late, "heard": heard, "missed": missed}
 
     async def _play(self, path: Path, channels: list[str], target: str) -> None:

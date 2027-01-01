@@ -188,3 +188,6 @@ button{all:unset;cursor:inherit}
 .line .me{height:3.6rem;background:var(--accent);width:.5rem;margin-left:-.25rem}
 .line span{position:absolute;top:100%;margin-top:.5rem;font-size:1.2rem;color:var(--quiet)}
 .line .a{left:0}.line .b{right:0}
+.spot.mic i{border-radius:.5rem;width:2.6rem;height:3.6rem}
+.plan .gap{position:absolute;left:62%;width:0;border-left:.16rem dashed rgba(255,255,255,.4)}
+.plan .gap span{position:absolute;left:1rem;top:45%;white-space:nowrap;font-size:1.5rem;color:#fff}

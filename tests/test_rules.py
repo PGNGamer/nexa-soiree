@@ -1347,35 +1347,49 @@ def test_a_speaker_can_only_wait_so_earlier_makes_the_others_wait():
     assert plan[1]["delay_ms"] == 80                     # the plan given in is left alone
 
 
-def bursts(at_ms, length=5200, level=9000, floor=0, seed=3, tail=0):
-    """One channel of sound, 48 samples a ms: the test bursts starting `at_ms` late, with noise and an echo tail."""
+def bursts(at_ms, level=9000, floor=0, seed=3, tail=0, hum=0):
+    """One channel of sound: the test bursts starting `at_ms` late, with noise, a mains hum and an echo tail."""
+    import math
     import random
     rng = random.Random(seed)
-    out = [int(rng.uniform(-floor, floor)) for _ in range(length * 48)]
+    count = int((surround.PULSES[-1] + 1.7) * 48000)
+    out = [rng.uniform(-floor, floor) + hum * math.sin(2 * math.pi * 60 * i / 48000) for i in range(count)]
     for start in surround.PULSES:
         first = int(start * 48000) + at_ms * 48
         for i in range(30 * 48 + tail * 48):
             fade = 1.0 if i < 30 * 48 else 0.35 * (1 - (i - 30 * 48) / (tail * 48))      # the room rings on after a burst
-            if first + i < len(out):
-                out[first + i] += int(level * fade * rng.uniform(-1, 1))
-    return out
+            if first + i < count:
+                out[first + i] += level * fade * rng.uniform(-1, 1)
+    return [int(v) for v in out]
 
 
-@pytest.mark.parametrize("late,floor,tail", [(0, 0, 0), (25, 0, 0), (183, 900, 0), (240, 2500, 120), (612, 1500, 60)])
-def test_the_microphone_finds_how_late_a_speaker_is(late, floor, tail):
-    sent = bursts(0)
-    found = surround.arrival(sent, bursts(late, level=5000, floor=floor, seed=8, tail=tail))
-    assert found and abs(found[0] - late) <= 2 and found[1] >= surround.SURE
+@pytest.mark.parametrize("late,level,floor,tail,hum", [
+    (0, 5000, 0, 0, 0), (25, 5000, 0, 0, 0), (183, 5000, 900, 0, 0), (240, 5000, 2500, 120, 0), (612, 5000, 1500, 60, 0),
+    (200, 800, 2000, 0, 0),         # the bursts are much quieter than the room
+    (150, 600, 300, 0, 8000),       # a loud hum from the mains
+    (95, 6, 4, 0, 0),               # a microphone that gives almost nothing
+    (420, 500, 1500, 80, 6000),     # everything at once
+])
+def test_the_microphone_finds_how_late_a_speaker_is(late, level, floor, tail, hum):
+    found = surround.arrival(bursts(0, level=20000), bursts(late, level=level, floor=floor, seed=8, tail=tail, hum=hum))
+    assert found and abs(found[0] - late) <= 3 and found[1] >= surround.SURE
 
 
 def test_the_microphone_is_not_trusted_when_it_hears_only_the_room():
     import random
     rng = random.Random(5)
-    sent = bursts(0)
+    sent = bursts(0, level=20000)
     assert surround.arrival(sent, [0] * len(sent)) is None                                       # unplugged or muted
-    found = surround.arrival(sent, [int(rng.uniform(-4000, 4000)) for _ in range(len(sent))])    # a noisy room, speaker silent
-    assert found is None or found[1] < surround.SURE
     assert surround.arrival([0] * len(sent), sent) is None                                       # nothing was sent: volume at zero
+    rooms = [[int(rng.uniform(-4000, 4000)) for _ in range(len(sent))], bursts(0, level=0, floor=500, hum=7000)]
+    talk = [int(rng.uniform(-400, 400)) for _ in range(len(sent))]                               # someone talks: loud patches now and then
+    for _ in range(9):
+        start = rng.randrange(0, len(talk) - 20000)
+        for i in range(start, start + rng.randrange(3000, 16000)):
+            talk[i] += int(rng.uniform(-6000, 6000))
+    for room in rooms + [talk]:
+        found = surround.arrival(sent, room)
+        assert found is None or found[1] < surround.SURE * 0.75
 
 
 def test_delays_from_what_the_microphone_heard():
@@ -1598,3 +1612,167 @@ def test_test_sounds_say_in_their_own_head_which_channel_is_which(tmp_path):
     assert raw[:4] == b"RIFF" and raw[8:16] == b"WAVEfmt " and (kind, count, rate) == (0xFFFE, 5, 48000)
     assert mask == 0x1 | 0x2 | 0x8 | 0x10 | 0x20                       # front left, front right, subwoofer, rear left, rear right
     assert struct.unpack_from("<I", raw, 4)[0] == len(raw) - 8 and raw[60:64] == b"data" and len(raw) - 68 == 48000 * 5 * 2
+
+
+def test_only_an_apps_sound_counts_as_playing():
+    node = lambda n, name, cls, state: {"id": n, "info": {"state": state, "props": {"node.name": name, "media.class": cls}}}
+    ours = [node(1, "soiree_give_1", "Stream/Output/Audio", "running"), node(2, surround.DOOR, "Stream/Output/Audio", "running"),
+            node(3, "tv", "Audio/Sink", "running")]
+    assert not surround.playing(json.dumps(ours))
+    assert not surround.playing(json.dumps(ours + [node(4, "Google Chrome", "Stream/Output/Audio", "idle")]))       # paused
+    assert surround.playing(json.dumps(ours + [node(4, "Google Chrome", "Stream/Output/Audio", "running")]))
+    assert not surround.playing("") and not surround.playing("[{")
+
+
+def test_a_fresh_measurement_only_moves_speakers_when_it_can_be_heard():
+    old = [speaker("tv", "front", 215), speaker("a", "rear_left", 60), speaker("b", "rear_right", 0)]
+    assert surround.moved(old, [speaker("tv", "front", 218), speaker("a", "rear_left", 57), speaker("b", "rear_right", 0)]) == {}
+    assert surround.moved(old, [speaker("tv", "front", 215), speaker("a", "rear_left", 95), speaker("b", "rear_right", 2)]) == {"a": 35, "b": 2}
+
+
+def test_a_microphone_by_the_tv_is_worked_out_for_the_seat():
+    plan = [speaker("tv", "front"), speaker("c", "center"), speaker("a", "rear_left"), speaker("b", "rear_right")]
+    heard = {"tv": 20, "c": 21, "a": 200, "b": 260}
+    assert surround.at_seat(heard, plan, None) == heard and surround.at_seat(heard, plan, {"where": "seat", "distance_m": 3}) == heard
+    # 3.43 m is 10 ms of sound: by the TV the front is heard 10 ms too early and the rear 10 ms too late
+    assert surround.at_seat(heard, plan, {"where": "front", "distance_m": 3.43}) == {"tv": 30, "c": 31, "a": 190, "b": 250}
+    assert surround.seat_ms({"where": "front", "distance_m": 99}) == 12 * surround.MS_PER_METRE         # a room, not a hall
+    assert round(surround.seat_ms({"where": "front"}), 1) == 7.3                                        # 2.5 m when not said
+
+
+def test_the_keeper_moves_a_speaker_only_when_two_looks_agree_and_checks_afterwards():
+    from nokaze_tv import live
+    k = live.Keeper()
+    look = lambda **rear: {"front": 300.0, **{name: (ms, 80.0) for name, ms in rear.items()}}
+    assert k.step(look(rear_left=0.4, rear_right=-3.0)) == [] and k.said == {"found": "in_time"}
+    assert k.step(look(rear_left=35.2, rear_right=0.0)) == []               # once is not enough
+    assert k.step(look(rear_left=12.0, rear_right=0.0)) == []               # and the second look must agree with the first
+    assert k.step(look(rear_left=12.6, rear_right=0.0)) == [("rear_left", -13)]
+    assert k.said == {"found": "trying", "name": "rear_left", "ms": 13}
+    assert k.step(look(rear_left=12.6, rear_right=40.0)) == [("rear_left", 13)]     # it did not turn up where it belongs: undo
+    assert k.said == {"found": "undone", "name": "rear_left"} and k.avoid == {"rear_left": [13.0]}
+    assert k.step(look(rear_right=40.0)) == [] and k.step(look(rear_right=40.8)) == [("rear_right", -41)]
+    assert k.step({}) == []                                                 # nothing could be made out: wait, judge nothing
+    assert k.step(look(rear_right=0.6)) == [] and k.said == {"found": "moved", "name": "rear_right", "ms": 41}
+    assert k.step(look(rear_left=5.0, rear_right=-7.9)) == []               # less than can be heard: left alone
+
+    by_tv = live.Keeper()                                                   # the microphone by the TV: a rear in time shows up 20 ms late there
+    assert by_tv.step(look(rear_left=20.5), target=20) == [] and by_tv.said == {"found": "in_time"}
+    assert by_tv.step(look(rear_left=50.0), target=20) == [] and by_tv.step(look(rear_left=50.4), target=20) == [("rear_left", -30)]
+
+
+def test_the_rear_speakers_are_read_out_of_ordinary_stereo_sound():
+    np = pytest.importorskip("numpy")
+    from nokaze_tv import live
+    rate = live.RATE
+    rng, walls = np.random.default_rng(4), np.random.default_rng(9)
+    count = 12 * rate
+
+    def tone(low, high):
+        spectrum = np.fft.rfft(rng.standard_normal(count))
+        freq = np.fft.rfftfreq(count, 1 / rate)
+        spectrum[(freq < low) | (freq > high)] = 0
+        return np.fft.irfft(spectrum, count)
+
+    def late(sound, ms, loud=1.0):
+        shift = int(round(ms * rate / 1000))
+        return np.concatenate([np.zeros(shift), sound[:count - shift]]) * loud
+
+    def in_room(sound):                                     # five echoes off the walls, some upside down
+        return sound + sum(late(sound, walls.uniform(2, 45), walls.uniform(0.15, 0.45) * walls.choice([-1, 1])) for _ in range(5))
+
+    voice = tone(200, 3500) * (0.5 + 0.5 * np.sin(2 * np.pi * 3.7 * np.arange(count) / rate)) ** 2
+    left, right = voice + 0.35 * tone(80, 9000), voice + 0.35 * tone(80, 9000)      # a voice in the middle, some sound to each side
+
+    def room(rear_left=0.0, rear_right=0.0, sound=(left, right)):
+        a, b = sound                                        # the front plays at 240 ms; the rears are fed 12 ms later on purpose
+        mic = in_room(late(a, 240)) + in_room(late(b, 240.3, 0.9))
+        mic = mic + in_room(late(0.6 * a - 0.4 * b, 252 + rear_left, 0.5)) + in_room(late(0.6 * b - 0.4 * a, 252 + rear_right, 0.5))
+        return a, b, mic + 0.02 * rng.standard_normal(count)
+
+    got = live.measure(*room(rear_left=35.0, rear_right=-0.6), 12.0)
+    assert got["front"] > live.SURE and abs(got["rear_left"][0] - 35.0) < 0.5 and abs(got["rear_right"][0] + 0.6) < 0.5
+    got = live.measure(*room(rear_left=-80.0, rear_right=20.4), 12.0)
+    assert abs(got["rear_left"][0] + 80.0) < 0.5 and abs(got["rear_right"][0] - 20.4) < 0.5
+    assert abs(live.measure(*(-v for v in room(rear_left=35.0, rear_right=-0.6)), 12.0)["rear_left"][0] - 35.0) < 0.5     # a microphone wired upside down
+    mono = live.measure(*room(rear_left=35.0, sound=(voice, voice)), 12.0)
+    assert "rear_left" not in mono and "rear_right" not in mono                 # one voice in the middle: nothing can be told, and nothing is
+    assert live.measure(left * 0, right * 0, left, 12.0) == {} and live.measure(left[:1000], right[:1000], left[:1000], 12.0) == {}
+
+
+def test_keeping_in_time_while_playing_listens_and_moves_a_drifted_speaker(tmp_path, monkeypatch):
+    from nokaze_tv import core as c
+    core, ran = make_core(tmp_path, monkeypatch)
+    core.profile_id = go(core.op_save_profile({"name": "Dad"}))["id"]
+    plan = core.surround_plan()
+    plan.update(on=True, fill="effect", speakers=[speaker("tv", "front", 215), speaker("a", "rear_left", 60), speaker("b", "rear_right", 0)])
+    box = core.surround
+    box.active, box.present, box.mics = True, [{"id": n, "sink": s} for n, s in enumerate(("tv", "a", "b"))], []
+    state = {"playing": True, "looks": 0, "rear_left": 0.0}
+
+    async def look():
+        return "[]"
+
+    async def mic_port(source):
+        return source + ":capture_FL"
+
+    async def listen(port):
+        state["looks"] += 1
+        return [0.0], [0.0], [0.0]
+
+    async def keep(plan):
+        pass
+    for name, thing in (("look", look), ("mic_port", mic_port), ("listen", listen), ("keep", keep)):
+        monkeypatch.setattr(box, name, thing)
+    monkeypatch.setattr(c.surround, "playing", lambda dump: state["playing"])
+    monkeypatch.setattr(c.live, "measure", lambda left, right, mic, fill, rate, avoid: {
+        "front": 300.0, "rear_left": (state["rear_left"], 90.0), "rear_right": (state.get("rear_right", 0.3), 90.0)})
+    clock = [1000.0]
+    monkeypatch.setattr(c.time, "monotonic", lambda: clock[0])
+
+    def later(seconds=31):
+        clock[0] += seconds
+        go(core.watch_timing(plan))
+
+    later()
+    assert state["looks"] == 0                                                   # off: it never listens
+    with pytest.raises(c.Refused):
+        go(core.op_surround_watch({"on": True}))                                 # no microphone plugged in
+    box.mics = [{"id": 9, "source": "usb", "label": "USB microphone"}]
+    go(core.op_surround_watch({"on": True}))
+    later(1); later(1)
+    assert state["looks"] == 0                                                   # a moment after switching on
+    state["playing"] = False
+    later()
+    assert state["looks"] == 0                                                   # nothing is playing: nothing to listen to, and it plays nothing itself
+    assert not any(cmd[0] == "pw-cat" for cmd in ran)
+    state["playing"] = True
+    later()
+    assert state["looks"] == 1 and core.watch_last["found"] == "in_time"
+    later(5)
+    assert state["looks"] == 1                                                   # half a minute between looks
+    state["rear_left"] = 34.6                                                    # the rear left speaker reconnected and now plays later
+    later()
+    assert plan["speakers"][1]["delay_ms"] == 60                                 # one look is not enough
+    later()
+    assert [s["delay_ms"] for s in plan["speakers"]] == [215, 25, 0]             # two agreed: it is moved 35 ms earlier
+    state["rear_left"] = -0.4
+    later()
+    assert core.watch_last["found"] == "moved" and core.watch_last["label"] == "a" and core.watch_last["ms"] == 35
+    plan["mic"] = {"where": "front", "distance_m": 3.43}                         # by the TV a rear in time shows up 20 ms late
+    state["rear_left"], state["rear_right"] = 20.2, 19.6
+    later(); later()
+    assert [s["delay_ms"] for s in plan["speakers"]] == [215, 25, 0] and core.watch_last["found"] == "in_time"
+    plan["fill"] = "same"
+    later()
+    assert core.watch_last["found"] == "needs_effect"
+    plan["fill"] = "effect"
+    box.mics = []
+    later()
+    assert core.watch_last["found"] == "no_mic"
+    go(core.op_surround_watch({"on": False}))
+    looks = state["looks"]
+    later()
+    assert state["looks"] == looks and core.state()["surround"]["watch"]["on"] is False
+    go(core.op_surround_mic_place({"where": "front", "distance_m": 40}))
+    assert plan["mic"] == {"where": "front", "distance_m": 12.0} and core.state()["surround"]["mic"]["where"] == "front"

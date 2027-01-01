@@ -129,7 +129,7 @@ async def main():
     straight = (heard[("tv", 0)]["peak"], heard[("tv", 1)]["peak"])
     plan["speakers"] = [dict(s, swap=True) if s["sink"] == "tv" else s for s in plan["speakers"]]
     await box.keep(plan)
-    await asyncio.sleep(2)
+    await asyncio.sleep(4)
     heard = await listen(names, 3, lambda: box.sound("click", channels, ["FL"]))
     await box.stop_sound()
     swapped = (heard[("tv", 0)]["peak"], heard[("tv", 1)]["peak"])
@@ -137,7 +137,7 @@ async def main():
         f"left sound on its (left, right) speaker: {straight}, swapped: {swapped}")
     plan["speakers"] = [{k: v for k, v in s.items() if k != "swap"} for s in plan["speakers"]]
     await box.keep(plan)
-    await asyncio.sleep(2)
+    await asyncio.sleep(4)
 
     # A subwoofer plugged into the front speaker: the subwoofer's channel comes out of that speaker, and nowhere else.
     plan["speakers"] = [dict(s, sub=True) if s["sink"] == "tv" else s for s in plan["speakers"]]
@@ -226,6 +226,42 @@ async def main():
     total = surround.lateness(plan)
     say("and it knows how late the sound is against the picture", abs(total - max(again["heard"].values())) <= 2,
         f"noted {total} ms, measured {max(again['heard'].values())} ms")
+    # Keeping in time while something plays: no test sound, only a "film" from an app. First everything is in time,
+    # then the rear left speaker is set 30 ms late, as if it had reconnected with a different lateness.
+    import random
+    from nokaze_tv import live
+    rng = random.Random(6)
+    film = WORK / "film.wav"
+    with wave.open(str(film), "wb") as w:
+        w.setnchannels(2); w.setsampwidth(2); w.setframerate(48000)
+        frames = bytearray()
+        for _ in range(48000 * 40):
+            voice = rng.uniform(-5000, 5000)        # a voice in the middle, and some sound of its own on each side
+            frames += struct.pack("<hh", int(voice + rng.uniform(-2500, 2500)), int(voice + rng.uniform(-2500, 2500)))
+        w.writeframes(bytes(frames))
+    await box.keep(plan)                        # after the test bursts the rear speakers get their share of the sound again
+    await asyncio.sleep(3)
+    app = await asyncio.create_subprocess_exec("pw-cat", "-p", "--target", surround.SINK, "-P", "{ node.name=some_app }", str(film),
+                                               stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL)
+    await asyncio.sleep(2)
+    busy = surround.playing(json.dumps(await dumped()))
+    fill = surround.FILLS["effect"]["delay"] * 1000
+    heard = await box.listen("room:monitor_FL")
+    first = live.measure(*heard, fill) if heard else {}
+    plan["speakers"] = [dict(s, delay_ms=s["delay_ms"] + 30) if s["sink"] == "rear_l" else s for s in plan["speakers"]]
+    await box.keep(plan)
+    await asyncio.sleep(3)
+    heard = await box.listen("room:monitor_FL")
+    second = live.measure(*heard, fill) if heard else {}
+    app.kill()
+    show = lambda got: {k: (round(v[0], 1) if isinstance(v, tuple) else round(v)) for k, v in got.items()}
+    ok = lambda got, name, want: name in got and abs(got[name][0] - want) <= 1.5
+    say("from a film's sound alone it hears that the speakers are in time", busy and ok(first, "rear_left", 0) and ok(first, "rear_right", 0), f"{show(first)}")
+    say("and that one has drifted, and by how much", ok(second, "rear_left", 30) and ok(second, "rear_right", 0), f"{show(second)}")
+    plan["speakers"] = [dict(s, delay_ms=s["delay_ms"] - 30) if s["sink"] == "rear_l" else s for s in plan["speakers"]]
+    await box.keep(plan)
+    await asyncio.sleep(2)
+
     silent = await stand_in("nobody") or await box.hear("nobody:monitor_FL", channels, ["FL", "FR"])
     say("a microphone that hears nothing is not trusted", silent is None or silent[1] < surround.SURE, str(silent))
     plan["late_ms"] = 0

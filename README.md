@@ -156,7 +156,20 @@ Bluetooth speakers behind you, and so on. It is off until you set it up in
 - **Timing with a microphone:** Bluetooth speakers all play late, each by its own amount.
   Plug a USB microphone or webcam into the box, put it where you sit and press Start. Each
   speaker plays short bursts of noise, Soirée hears when they arrive, and every speaker is
-  made to wait for the slowest one.
+  made to wait for the slowest one. The microphone is set to its most sensitive for this,
+  and the bursts are found even when the room is louder than they are.
+- **Where the microphone is:** best where you sit. It can also stay by the TV: choose that
+  on this screen and say how far away you sit, and the timing is worked out for your seat
+  (sound takes about 3 ms per metre, so up there the front is heard early and the rear late).
+- **Keep in time while playing (a trial):** with the microphone left plugged in, Soirée
+  listens to the room while a show or music plays, about 12 seconds every half minute, and
+  works out from that sound alone whether the rear left and rear right speakers are still
+  in time with the front. It plays no test sound. When two looks agree that a speaker has
+  drifted by 8 ms or more it is moved, and the next look checks that it turned up where it
+  belongs; if not, the move is taken back. It needs stereo sound, "Surround effect", one
+  front speaker or stereo pair, and it can't tell anything from a single voice in the
+  middle. What the microphone hears is worked on inside the box and not kept.
+  `nokaze_tv/live.py` explains how the speakers are told apart.
 - **Timing by ear:** without a microphone. You hear a click from the front speaker and from
   one other, and move that one with left and right until it sounds like a single click.
   Up and down change that speaker's loudness while you listen.
@@ -173,6 +186,12 @@ Bluetooth speakers behind you, and so on. It is off until you set it up in
 How it works is described at the top of `nokaze_tv/surround.py`. `ci/sound-check.sh` tries
 all of it against a real sound system with stand-in speakers, a stand-in microphone and a
 stand-in room; the "Check surround sound" workflow runs that on Fedora 45 and Debian 13.
+
+Keeping in time while playing was also tried in 24 made-up rooms with echoes and noise, look
+after look. Starting in time, it stayed right in 23. With one rear speaker 35 ms late it ended
+right in 21, and with both 180 ms late in 19; in the others it mostly changed nothing. In one
+room it moved a speaker that was in time. So treat it as a trial, and run "Timing with a
+microphone" again if the sound ever seems off.
 
 **What that check can't show:** it has no real Bluetooth speaker and no real room. Pairing a
 speaker, how well the microphone hears over echo and noise, and whether each app really

@@ -12,7 +12,7 @@ echo "BASE $PRETTY_NAME, kernel packages: $(dpkg-query -W -f '${Package} ' 'linu
 apt-get update -q
 apt-get install -yq --no-install-recommends -o Dpkg::Options::=--force-confold \
     sway swaybg xwayland wtype playerctl grim \
-    python3 python3-aiohttp python3-evdev python3-pil python3-qrcode \
+    python3 python3-aiohttp python3-evdev python3-pil python3-qrcode python3-numpy \
     flatpak plymouth plymouth-themes pipewire pipewire-bin pipewire-pulse wireplumber \
     bluez network-manager dbus-user-session libpam-systemd sudo jq v4l-utils curl ca-certificates \
     libgl1-mesa-dri libegl1 libgles2 fonts-noto-core fonts-noto-color-emoji fontconfig

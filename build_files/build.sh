@@ -13,7 +13,7 @@ dnf -y install \
 packages=(
     # The TV session
     sway swaybg sway-config-minimal xorg-x11-server-Xwayland wtype playerctl chromium
-    python3 python3-aiohttp python3-evdev python3-pillow python3-qrcode
+    python3 python3-aiohttp python3-evdev python3-pillow python3-qrcode python3-numpy
     dbus-daemon polkit sudo jq
     # For the details in Developer mode
     pciutils dmidecode vulkan-tools mokutil
@@ -38,7 +38,7 @@ packages=(
 )
 # Fedora renames small packages now and then. Skip those, but insist on the core.
 dnf -y install --setopt=install_weak_deps=False --skip-unavailable "${packages[@]}"
-rpm -q sway chromium python3-aiohttp python3-evdev python3-pillow python3-qrcode pipewire pipewire-utils wireplumber \
+rpm -q sway chromium python3-aiohttp python3-evdev python3-pillow python3-qrcode python3-numpy pipewire pipewire-utils wireplumber \
     mesa-dri-drivers mesa-va-drivers-freeworld flatpak plymouth plymouth-plugin-script linux-firmware
 
 # Fedora keeps the driver for Xbox-style controllers in an extra package. It has

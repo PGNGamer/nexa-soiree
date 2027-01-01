@@ -16,7 +16,7 @@ from urllib.parse import urlsplit
 
 import aiohttp
 
-from . import cdp, hardware, parental, phone, refresh, sink, surround, system, tvmode, updates, yuki
+from . import cdp, hardware, live, parental, phone, refresh, sink, surround, system, tvmode, updates, yuki
 from .art import COLLECTIONS, Art
 from .controls import Controls
 from .icons import Icons
@@ -92,6 +92,9 @@ class Core:
         self.failed: dict | None = None         # the last app that closed before its window came
         self.surround = surround.Surround(system.run, self.cache_dir / "sounds")
         self.listening: dict | None = None      # which speaker the microphone is listening to now
+        self.watch_next: float | None = None    # when the room is listened to next, to keep the speakers in time
+        self.watch_last: dict | None = None     # what the last such look found
+        self.keeper: tuple | None = None        # (the speakers it is for, the live.Keeper that decides what to do)
         self.front = HOME
         self.jobs: dict[str, float] = {}
         self.installed: set[str] = set()
@@ -967,7 +970,10 @@ class Core:
         told = self.surround.late_set
         return {"on": bool(plan["on"]), "late": told if self.surround.active and told is not None else surround.lateness(plan), "speakers": speakers,
                 "playing": self.surround.active, "shape": surround.layout_name(surround.layout(plan["speakers"])) if speakers else None,
-                "fill": fill, "fills": [[k, v["name"]] for k, v in surround.FILLS.items()], "listening": self.listening}
+                "fill": fill, "fills": [[k, v["name"]] for k, v in surround.FILLS.items()], "listening": self.listening,
+                "watch": {"on": bool((plan.get("watch") or {}).get("on")), "last": self.watch_last},
+                "mic": {"where": "front" if (plan.get("mic") or {}).get("where") == "front" else "seat",
+                        "distance_m": float((plan.get("mic") or {}).get("distance_m") or 2.5)}}
 
     async def loop_surround(self) -> None:
         """Keeps the sound system matching the speaker plan, as speakers are switched on and off."""
@@ -980,7 +986,99 @@ class Core:
                 await self.surround.keep(plan)
                 if before != (self.surround.active, sorted(s["sink"] for s in self.surround.present)):
                     await self.push()
+                try:
+                    await self.watch_timing(plan)
+                except Exception:                    # a failed check must never stop the sound being kept up
+                    log.exception("Checking the speakers' timing failed.")
             await asyncio.sleep(3)
+
+    LOOK_EVERY = 30             # seconds between two looks at the room while something plays
+
+    def watch_says(self, found: str, **more) -> None:
+        self.watch_last = {"at": datetime.now().strftime("%H:%M"), "found": found, **more}
+
+    async def watch_timing(self, plan: dict) -> None:
+        """"Keep in time while playing": with a microphone left plugged in, listens to the room while a show or music
+        plays, works out from that sound whether the rear speakers are still in time with the front, and moves one that
+        has drifted. It plays nothing itself. See live.py for how, and for what it can't tell."""
+        watch = plan.get("watch") or {}
+        if not watch.get("on") or not self.surround.active:
+            self.watch_next = None
+            return
+        now = time.monotonic()
+        if self.watch_next is None:
+            self.watch_next = now + 10
+        if now < self.watch_next or self.listening or self.surround.testing:
+            return
+        self.watch_next = now + self.LOOK_EVERY
+        before = self.watch_last
+        here = {s["sink"] for s in self.surround.present}
+        by_role = {s["role"]: s for s in plan["speakers"] if s["sink"] in here}
+        rears = [r for r in ("rear_left", "rear_right") if r in by_role]
+        if (plan.get("fill") or "effect") != "effect":
+            self.watch_says("needs_effect")
+        elif "front" not in by_role or not rears:
+            self.watch_says("needs_shape")
+        else:
+            dump = await self.surround.look()
+            port = await self.surround.mic_port(str(watch.get("source"))) if any(m["source"] == watch.get("source") for m in self.surround.mics) else None
+            if not port:
+                self.watch_says("no_mic")
+            elif not surround.playing(dump):
+                return                                   # nothing is playing: there is nothing to listen to
+            else:
+                key = tuple(sorted((s["sink"], s["role"]) for s in plan["speakers"]))
+                if not self.keeper or self.keeper[0] != key:         # other speakers or places: what was learned no longer holds
+                    self.keeper = (key, live.Keeper())
+                keeper = self.keeper[1]
+                heard = await self.surround.listen(port)
+                if heard is None:
+                    self.watch_says("cant")
+                else:
+                    fill = surround.FILLS["effect"]["delay"] * 1000
+                    found = await asyncio.to_thread(live.measure, *heard, fill, live.RATE, keeper.avoid)
+                    label = {role: s.get("label") or s["sink"] for role, s in by_role.items()}
+                    moves = keeper.step({k: v for k, v in found.items() if k == "front" or k in rears}, 2 * surround.seat_ms(plan.get("mic")))
+                    for role, by in moves:
+                        plan["speakers"] = surround.shift(plan["speakers"], by_role[role]["sink"], by)
+                    if moves:
+                        self.store.save()
+                        await self.surround.keep(plan)
+                    said = dict(keeper.said)
+                    if "front" not in found:
+                        self.watch_says("unclear")
+                    elif said:
+                        self.watch_says(said["found"], label=label.get(said.get("name"), ""), ms=said.get("ms", 0))
+                    else:
+                        self.watch_says("listening")
+        if self.watch_last != before:
+            await self.push()
+
+    async def op_surround_mic_place(self, a):
+        """Where the microphone stands: at the seat, or by the TV with the seat so many metres away."""
+        self.need_admin()
+        where = "front" if a.get("where") == "front" else "seat"
+        self.surround_plan()["mic"] = {"where": where, "distance_m": round(max(0.5, min(12.0, float(a.get("distance_m") or 2.5))), 1)}
+        self.store.save()
+        await self.push()
+
+    async def op_surround_watch(self, a):
+        """Switches "Keep the timing checked" on, with the microphone to use, or off."""
+        self.need_admin()
+        plan = self.surround_plan()
+        if not a.get("on"):
+            plan["watch"] = {"on": False}
+            self.watch_last = None
+        else:
+            await self.surround.look()
+            mics = self.surround.mics
+            mic = next((m for m in mics if m["source"] == a.get("source")), mics[0] if len(mics) == 1 and not a.get("source") else None)
+            if not mic:
+                raise Refused("Plug a microphone into the box first, and leave it plugged in." if not mics else "Choose the microphone.")
+            plan["watch"] = {"on": True, "source": mic["source"]}
+            self.watch_next = None
+        self.store.save()
+        await self.push()
 
     async def surround_changed(self) -> None:
         self.store.save()

@@ -434,6 +434,21 @@ const ms = n => `${n} ms`;
 const boxes = u => { const n = u.speakers.reduce((sum, s) => sum + (s.pair ? 2 : 1) + (s.sub && s.role !== 'sub' ? 1 : 0), 0); return `${n} ${n === 1 ? 'speaker' : 'speakers'}`; };
 const stopSound = () => quiet(ask('surround_sound', {what: 'stop'}));
 
+/* What the last look at the room found, in words. */
+const watched = l => ({
+  in_time: `At ${l.at} every speaker it could hear was in time.`,
+  moved: `At ${l.at} ${l.label} had drifted by ${ms(l.ms || 0)} and was set right.`,
+  trying: `At ${l.at} ${l.label} seemed ${ms(l.ms || 0)} out of time. It was moved, and the next look checks that.`,
+  undone: `At ${l.at} a change to ${l.label} did not help and was taken back.`,
+  listening: 'It is listening. It acts once two looks in a row agree.',
+  unclear: 'It could not make out the front speaker in the room. A quieter room or more volume helps.',
+  needs_effect: 'This works with "Surround effect" under Shows and music in stereo.',
+  needs_shape: 'This needs one front speaker or stereo pair, and a rear left or rear right speaker.',
+  no_mic: 'The microphone is not plugged in.',
+  cant: 'This build can not listen to the room.',
+}[l.found] || '');
+const feet = m => `${Math.round(m * 3.28)} ft (${m.toFixed(1)} m)`;
+
 function surroundPage() {
   return new List('Surround sound', () => {
     const u = st.surround, n = u.speakers.length, ready = u.on && u.playing;
@@ -446,6 +461,15 @@ function surroundPage() {
         act: () => go('surround_switch', {on: !u.on})},
       {label: 'Speakers', value: `${boxes(u)}, ${u.shape === 'Stereo' ? 'stereo' : u.shape}`, act: () => push(new Room())},
       {label: 'Timing with a microphone', gap: true, off: !ready, note: 'Each speaker plays short bursts of noise and a plugged-in microphone listens. Sets every delay by itself.', act: () => push(micPage())},
+      {label: 'Keep in time while playing', value: u.watch.on ? 'On' : 'Off', off: !ready && !u.watch.on, always: u.watch.on && !!u.watch.last,
+        note: u.watch.on && u.watch.last ? watched(u.watch.last) : 'A trial. Leave the microphone plugged in: while a show or music plays, Soirée listens to the room and sets a rear speaker right when it drifts. It plays no test sound. What it hears stays on this box and is not kept.',
+        act: async () => {
+          if (u.watch.on) return go('surround_watch', {on: false});
+          const mics = await go('surround_mics');
+          if (mics.length < 2) return go('surround_watch', {on: true, source: mics[0]?.source});
+          choose('Microphone', mics.map(m => [m.source, m.label]), null, source => go('surround_watch', {on: true, source}));
+        }},
+      {label: 'Where the microphone is', value: u.mic.where === 'front' ? `By the TV, seat ${feet(u.mic.distance_m)} away` : 'Where you sit', act: () => push(new MicPlace())},
       {label: 'Timing by ear', off: !ready, note: 'You hear a click from two speakers and move one until it sounds like a single click.', act: () => push(new Tune('timing'))},
       {label: 'Loudness of each speaker', off: !ready, act: () => push(new Tune('level'))},
       {label: 'Shows and music in stereo', gap: true, value: u.fills.find(f => f[0] === u.fill)[1], note: 'Most streaming is stereo. This decides what the other speakers play then.',
@@ -644,6 +668,31 @@ class Tune {
   }
 }
 
+/* Where the microphone stands. Best where you sit. By the TV works too, once Soirée knows how far away you sit. */
+class MicPlace {
+  constructor() { this.where = st.surround.mic.where; this.m = st.surround.mic.distance_m; }
+  draw() {
+    const front = this.where === 'front';
+    return el('section', {class: 'center room'},
+      el('div', {class: 'say'}, el('h1', {}, 'Where the microphone is'),
+        el('p', {class: 'lead'}, 'Sound should land together where you sit, so that is the best place for the microphone. It can also stay by the TV: then say how far away you sit, and the timing is worked out for your seat.'),
+        el('p', {class: 'lead tell'}, front ? `By the TV. You sit ${feet(this.m)} away.` : 'Where you sit.'),
+        el('p', {class: 'lead keys'}, front ? 'Up and down move the microphone. Left and right set the distance. OK to save.' : 'Up and down move the microphone. OK to save.')),
+      el('div', {class: 'plan'}, el('div', {class: 'tv'}, 'TV'), el('div', {class: 'sofa'}, 'You'),
+        front && el('div', {class: 'gap', style: {top: '9%', height: '43%'}}, el('span', {}, feet(this.m))),
+        el('div', {class: 'spot mic' + (front ? ' on set' : ''), style: {left: '50%', top: '7%'}}, el('i'), el('b', {}, 'By the TV')),
+        el('div', {class: 'spot mic' + (front ? '' : ' on set'), style: {left: '50%', top: '66%'}}, el('i'), el('b', {}, 'Where you sit'))));
+  }
+  key(k) {
+    if (k === 'back') return pop();
+    if (k === 'up') this.where = 'front';
+    if (k === 'down') this.where = 'seat';
+    if ((k === 'left' || k === 'right') && this.where === 'front') this.m = Math.max(0.5, Math.min(12, Math.round((this.m + (k === 'left' ? -0.5 : 0.5)) * 2) / 2));
+    if (k === 'ok') return quiet(go('surround_mic_place', {where: this.where, distance_m: this.m}).then(() => { pop(); toast('Saved. Run "Timing with a microphone" once more from the new place.'); }));
+    draw();
+  }
+}
+
 function micPage() {
   let mics = null, mic = null, result = null, busy = false;
   const load = async () => { try { mics = await ask('surround_mics'); mic = mics.find(m => m.source === mic?.source) || mics[0] || null; } catch (e) { mics = []; } draw(); };
@@ -651,17 +700,17 @@ function micPage() {
   load();
   return new List('Timing with a microphone', () => {
     const l = st.surround.listening;
-    if (busy) return [{label: l?.label ? `Listening to ${l.label}` : 'Getting ready', value: l?.n ? `${l.n} of ${l.of}` : '', note: 'Keep the room quiet. Each speaker plays short bursts of noise, about six seconds each.', always: true}];
+    if (busy) return [{label: l?.label ? `Listening to ${l.label}` : 'Getting ready', value: l?.n ? `${l.n} of ${l.of}` : '', note: 'Each speaker plays short bursts of noise, about eight seconds each. A quiet room helps, but it hears them through a fair amount of noise.', always: true}];
     if (!mics) return [{label: 'Looking for a microphone', off: true}];
     if (!mic) return [{label: 'Look again', note: 'No microphone found. Plug a USB microphone or a webcam into this box.', always: true, act: load}];
     return [
-      {label: result ? 'Listen again' : 'Start', note: result ? 'A second time shows what is left over. A few ms is as close as it gets.' : 'Takes about six seconds for each speaker.', always: true, act: run},
+      {label: result ? 'Listen again' : 'Start', note: result ? 'A second time shows what is left over. A few ms is as close as it gets.' : 'Takes about eight seconds for each speaker. The microphone listens at its highest setting.', always: true, act: run},
       {label: 'Microphone', value: mic.label, off: mics.length < 2, act: () => choose('Microphone', mics.map(m => [m.source, m.label]), mic.source, v => { mic = mics.find(m => m.source === v); })},
       ...(result ? result.speakers.map((s, n) => ({label: s.label, gap: n === 0, value: !s.heard ? 'Not heard' : s.delay_ms ? `Waits ${ms(s.delay_ms)}` : 'Slowest, no wait',
         note: !s.heard ? 'Turn the volume up or move the microphone, then listen again.' : s.changed_ms ? `Changed by ${ms(Math.abs(s.changed_ms))}.` : 'Already right.', always: true})) : []),
       result && {label: 'Sound behind the picture', value: ms(result.late)},
     ];
-  }, 'Put the microphone where you sit, and set the volume to where you usually listen. Any USB microphone or webcam works.');
+  }, st.surround.mic.where === 'front' ? `The microphone is set as standing by the TV, with your seat ${feet(st.surround.mic.distance_m)} away. Set the volume to where you usually listen.` : 'Put the microphone where you sit, and set the volume to where you usually listen. Any USB microphone or webcam works.');
 }
 
 function askName(title, value, act) { push(new Keyboard(title, async v => { await act(v); pop(); }, {value})); }
