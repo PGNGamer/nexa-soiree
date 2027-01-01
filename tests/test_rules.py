@@ -1587,3 +1587,14 @@ def test_a_subwoofer_plugged_into_another_speaker_rides_on_it():
         surround.check([pair, {**speaker("a", "rear"), "sub": True}])
     assert not surround.carries_sub({**speaker("boom", "sub"), "sub": True})   # a subwoofer of its own is just that
     assert surround.layout([speaker("tuk", "front")]) == ["FL", "FR"]
+
+
+def test_test_sounds_say_in_their_own_head_which_channel_is_which(tmp_path):
+    import struct
+    path = surround.named(surround.click_track(tmp_path / "c.wav", 5, [2], seconds=1), ["FL", "FR", "LFE", "RL", "RR"])
+    raw = path.read_bytes()
+    kind, count, rate = struct.unpack_from("<HHI", raw, 20)
+    mask, = struct.unpack_from("<I", raw, 40)
+    assert raw[:4] == b"RIFF" and raw[8:16] == b"WAVEfmt " and (kind, count, rate) == (0xFFFE, 5, 48000)
+    assert mask == 0x1 | 0x2 | 0x8 | 0x10 | 0x20                       # front left, front right, subwoofer, rear left, rear right
+    assert struct.unpack_from("<I", raw, 4)[0] == len(raw) - 8 and raw[60:64] == b"data" and len(raw) - 68 == 48000 * 5 * 2

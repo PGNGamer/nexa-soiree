@@ -346,6 +346,22 @@ def _write(path: Path, channels: int, frames: list[list[int]]) -> Path:
     return path
 
 
+WAV_BITS = {"FL": 0x1, "FR": 0x2, "FC": 0x4, "LFE": 0x8, "RL": 0x10, "RR": 0x20}      # a sound file's own way to say which channel is which
+
+
+def named(path: Path, names: list[str]) -> Path:
+    """Writes into a sound file's head which channel is which. The player then needs no list of
+    channel names, which older versions of it refuse when a subwoofer is among them."""
+    with wave.open(str(path)) as w:
+        rate, width, data = w.getframerate(), w.getsampwidth(), w.readframes(w.getnframes())
+    count = len(names)
+    head = struct.pack("<HHIIHHHHI16s", 0xFFFE, count, rate, rate * count * width, count * width, width * 8, 22, width * 8,
+                       sum(WAV_BITS[c] for c in names), bytes.fromhex("0100000000001000800000aa00389b71"))
+    body = b"WAVEfmt " + struct.pack("<I", len(head)) + head + b"data" + struct.pack("<I", len(data)) + data
+    path.write_bytes(b"RIFF" + struct.pack("<I", len(body)) + body)
+    return path
+
+
 def click_track(path: Path, channels: int, sounding: list[int], period: float = 0.6, seconds: float = 24) -> Path:
     """A sharp click at a steady beat, on the chosen channels at the same instant.
     Two speakers that are in time make it sound like one click."""
@@ -652,7 +668,7 @@ class Surround:
         if target == SINK:
             await self.plain()
         index = [channels.index(c) for c in sounding if c in channels]
-        path = SOUNDS[kind](self.folder / f"{kind}-{'-'.join(channels)}-{'-'.join(sounding)}.wav", len(channels), index)
+        path = named(SOUNDS[kind](self.folder / f"{kind}-{'-'.join(channels)}-{'-'.join(sounding)}.wav", len(channels), index), channels)
         self.player = asyncio.ensure_future(self._play(path, channels, target))
 
     async def plain(self) -> None:
@@ -694,10 +710,8 @@ class Surround:
                     return None
             await asyncio.sleep(0.5)
             index = [channels.index(c) for c in sounding]
-            path = pulses(self.folder / f"pulses-{'-'.join(channels)}-{'-'.join(sounding)}.wav", len(channels), index)
-            play = await asyncio.create_subprocess_exec(
-                "pw-cat", "-p", "--target", SINK, "--channels", str(len(channels)), "--channel-map", ",".join(channels),
-                "-P", "{ stream.dont-remix=true }", str(path), **quiet)
+            path = named(pulses(self.folder / f"pulses-{'-'.join(channels)}-{'-'.join(sounding)}.wav", len(channels), index), channels)
+            play = await asyncio.create_subprocess_exec("pw-cat", "-p", "--target", SINK, "-P", "{ stream.dont-remix=true }", str(path), **quiet)
             if await asyncio.wait_for(play.wait(), 20) != 0:
                 log.warning("Listening for %s: the test sound could not be played.", "+".join(sounding))
                 return None
@@ -762,8 +776,7 @@ class Surround:
         try:
             for _ in range(8):          # a few minutes at most, in case nobody stops it
                 proc = await asyncio.create_subprocess_exec(
-                    "pw-cat", "-p", "--target", target, "--channels", str(len(channels)), "--channel-map", ",".join(channels),
-                    "-P", "{ stream.dont-remix=true }" if target == SINK else "{ }", str(path),
+                    "pw-cat", "-p", "--target", target, "-P", "{ stream.dont-remix=true }" if target == SINK else "{ }", str(path),
                     stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL)
                 if await proc.wait() != 0:
                     return
