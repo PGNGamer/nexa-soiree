@@ -1,0 +1,33 @@
+name: Check surround sound
+
+# Runs Soirée's surround sound against the real sound system of each base it
+# ships on, with stand-in speakers and a stand-in microphone. No sound card or
+# Bluetooth is needed. Start it by hand after changing surround.py.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  sound:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: PC (Fedora 45)
+            image: quay.io/fedora/fedora:45
+            setup: dnf -y install --setopt=install_weak_deps=False pipewire pipewire-utils pipewire-pulseaudio wireplumber pulseaudio-utils python3 dbus-daemon procps-ng
+          - name: Raspberry Pi (Debian 13)
+            image: debian:trixie
+            setup: apt-get update -q && apt-get install -yq --no-install-recommends pipewire pipewire-bin pipewire-pulse wireplumber pulseaudio-utils python3 dbus-daemon dbus-user-session procps
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-26.04
+    container: ${{ matrix.image }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Install the sound system
+        run: ${{ matrix.setup }}
+      - name: Try surround sound
+        run: bash ci/sound-check.sh

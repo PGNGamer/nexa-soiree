@@ -23,7 +23,7 @@ packages=(
     mesa-dri-drivers mesa-vulkan-drivers mesa-va-drivers-freeworld libva-utils
     intel-media-driver vulkan-loader
     # Sound
-    pipewire pipewire-pulseaudio pipewire-alsa wireplumber alsa-sof-firmware alsa-ucm
+    pipewire pipewire-utils pipewire-pulseaudio pipewire-alsa wireplumber alsa-sof-firmware alsa-ucm
     # Network and controllers
     NetworkManager-wifi wpa_supplicant wireless-regdb bluez steam-devices
     v4l-utils linuxconsoletools
@@ -38,7 +38,7 @@ packages=(
 )
 # Fedora renames small packages now and then. Skip those, but insist on the core.
 dnf -y install --setopt=install_weak_deps=False --skip-unavailable "${packages[@]}"
-rpm -q sway chromium python3-aiohttp python3-evdev python3-pillow python3-qrcode pipewire wireplumber \
+rpm -q sway chromium python3-aiohttp python3-evdev python3-pillow python3-qrcode pipewire pipewire-utils wireplumber \
     mesa-dri-drivers mesa-va-drivers-freeworld flatpak plymouth plymouth-plugin-script linux-firmware
 
 # Fedora keeps the driver for Xbox-style controllers in an extra package. It has

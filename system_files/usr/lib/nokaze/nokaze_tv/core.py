@@ -16,7 +16,7 @@ from urllib.parse import urlsplit
 
 import aiohttp
 
-from . import cdp, hardware, parental, phone, refresh, sink, system, tvmode, updates, yuki
+from . import cdp, hardware, parental, phone, refresh, sink, surround, system, tvmode, updates, yuki
 from .art import COLLECTIONS, Art
 from .controls import Controls
 from .icons import Icons
@@ -90,6 +90,7 @@ class Core:
         self.running: dict | None = None
         self.opening: str | None = None
         self.failed: dict | None = None         # the last app that closed before its window came
+        self.surround = surround.Surround(system.run, self.cache_dir / "sounds")
         self.front = HOME
         self.jobs: dict[str, float] = {}
         self.installed: set[str] = set()
@@ -228,6 +229,7 @@ class Core:
             "apps": [app_view(a) for a in self.visible_apps()],
             "store": [app_view(a) for a in self.apps()],
             "assistant": self.assistant_view(),
+            "surround": self.surround_view(),
             "running": self.running["app"]["id"] if self.running else None,
             "opening": self.opening, "front": self.front,
             "browser_ready": CHROME in self.installed, "browser_progress": self.jobs.get(CHROME),
@@ -791,7 +793,7 @@ class Core:
         self.net = await system.network()
         await self.listen_buttons()
         loops = [self.loop_windows, self.loop_video, self.loop_time, self.loop_slow, self.loop_update, self.loop_steam,
-                 self.controls.run]
+                 self.loop_surround, self.controls.run]
         if self.shell_command:
             loops.append(self.loop_shell)
         for loop in loops:
@@ -951,6 +953,130 @@ class Core:
         if not self.screen_off and s["screen_off_minutes"] and idle > s["screen_off_minutes"] * 60:
             self.screen_off = True
             await self.sway.run("output * power off")
+
+    # Surround sound from separate speakers. See surround.py.
+
+    def surround_plan(self) -> dict:
+        return self.store.data.setdefault("surround", {"on": False, "late_ms": 0, "speakers": []})
+
+    def surround_view(self) -> dict:
+        plan, here = self.surround_plan(), {s["sink"] for s in self.surround.present}
+        speakers = [{**s, "place": surround.ROLES[s["role"]]["name"], "here": s["sink"] in here} for s in plan["speakers"]]
+        return {"on": bool(plan["on"]), "late_ms": int(plan.get("late_ms") or 0), "speakers": speakers,
+                "playing": self.surround.active, "shape": surround.layout_name(surround.layout(plan["speakers"])) if speakers else None}
+
+    async def loop_surround(self) -> None:
+        """Keeps the sound system matching the speaker plan, as speakers are switched on and off."""
+        first = True        # once at the start in any case: an output left over from last time is cleared away
+        while True:
+            plan = self.surround_plan()
+            if first or plan["on"] or self.surround.active or self.surround.loops:
+                first = False
+                before = (self.surround.active, sorted(s["sink"] for s in self.surround.present))
+                await self.surround.keep(plan)
+                if before != (self.surround.active, sorted(s["sink"] for s in self.surround.present)):
+                    await self.push()
+            await asyncio.sleep(3)
+
+    async def surround_changed(self) -> None:
+        self.store.save()
+        await self.surround.keep(self.surround_plan())
+
+    async def op_surround_outputs(self, a):
+        """Every sound output there is now, for choosing speakers."""
+        self.need_admin()
+        await self.surround.look()
+        mine = {s["sink"]: s for s in self.surround_plan()["speakers"]}
+        return [{"sink": s["sink"], "label": s["label"], "bluetooth": s["bluetooth"], "role": mine.get(s["sink"], {}).get("role")}
+                for s in self.surround.present]
+
+    async def op_surround_place(self, a):
+        """Gives one speaker a place in the room, or takes it out with role None."""
+        self.need_admin()
+        plan, sink, role = self.surround_plan(), str(a["sink"]), a.get("role")
+        rest = [s for s in plan["speakers"] if s["sink"] != sink]
+        old = next((s for s in plan["speakers"] if s["sink"] == sink), None)
+        if role is None:
+            new = rest
+        else:
+            if role not in surround.ROLES:
+                raise Refused("That isn't a place.")
+            await self.surround.look()
+            label = next((s["label"] for s in self.surround.present if s["sink"] == sink), (old or {}).get("label") or sink)
+            clash = set(surround.ROLES[role]["take"])
+            rest = [s for s in rest if not clash & set(surround.ROLES[s["role"]]["take"])]     # the new one takes the place over
+            new = rest + [{"sink": sink, "label": label, "role": role, "delay_ms": (old or {}).get("delay_ms", 0),
+                           "volume": (old or {}).get("volume", 1.0)}]
+        plan["speakers"] = surround.shift(new, "", 0)
+        if not new:
+            plan["on"] = False
+        await self.surround_changed()
+
+    async def op_surround_switch(self, a):
+        self.need_admin()
+        plan = self.surround_plan()
+        if a.get("on"):
+            try:
+                surround.check(plan["speakers"])
+            except surround.Problem as e:
+                raise Refused(str(e)) from e
+            if not plan["speakers"]:
+                raise Refused("Choose the speakers first.")
+        plan["on"] = bool(a.get("on"))
+        await self.surround_changed()
+        if plan["on"] and not self.surround.active:
+            raise Refused("It is on, but a front speaker isn't connected, so sound stays on the TV for now.")
+
+    async def op_surround_sound(self, a):
+        """A test sound: 'find' on one speaker directly, 'timing' as clicks on a speaker and the one it is matched to,
+        'level' as noise on one speaker, 'all' as clicks everywhere, 'stop'."""
+        self.need_admin()
+        what, sink, plan = a.get("what"), a.get("sink"), self.surround_plan()
+        if what == "stop":
+            return await self.surround.stop_sound()
+        if what == "find":
+            return await self.surround.sound("chime", ["FL", "FR"], ["FL", "FR"], target=str(sink))
+        if not self.surround.active:
+            raise Refused("Switch surround sound on first.")
+        channels = surround.layout(plan["speakers"])
+        own = next((surround.ROLES[s["role"]]["take"] for s in plan["speakers"] if s["sink"] == sink), None)
+        if what == "all":
+            return await self.surround.sound("click", channels, channels)
+        if own is None:
+            raise Refused("That speaker isn't part of the set.")
+        if what == "level":
+            return await self.surround.sound("hiss", channels, own)
+        match = next((surround.ROLES[s["role"]]["take"] for s in plan["speakers"] if s["sink"] == a.get("against")), [])
+        await self.surround.sound("click", channels, own + match)
+
+    async def op_surround_shift(self, a):
+        """Moves one speaker later or earlier by some milliseconds."""
+        self.need_admin()
+        plan = self.surround_plan()
+        plan["speakers"] = surround.shift(plan["speakers"], str(a["sink"]), max(-100, min(100, int(a["ms"]))))
+        await self.surround_changed()
+
+    async def op_surround_volume(self, a):
+        self.need_admin()
+        for s in self.surround_plan()["speakers"]:
+            if s["sink"] == a["sink"]:
+                s["volume"] = round(max(0.1, min(1.0, float(a["volume"]))), 2)
+        await self.surround_changed()
+
+    async def op_surround_late(self, a):
+        """How late the sound is compared with the picture. Players that ask are told, and hold the picture back."""
+        self.need_admin()
+        self.surround_plan()["late_ms"] = max(0, min(500, int(a["ms"])))
+        await self.surround_changed()
+
+    async def op_find_speakers(self, a):
+        self.need_admin()
+        return await system.bluetooth_find(speakers=True)
+
+    async def op_pair_speaker(self, a):
+        self.need_admin()
+        if not await system.bluetooth_pair(str(a["mac"])):
+            raise Refused("It didn't pair. Put the speaker in pairing mode, keep it close, then try again.")
 
     async def loop_slow(self) -> None:
         """Every 15 seconds: network. Every few hours: artwork and update status."""
@@ -1508,6 +1634,8 @@ class Core:
 
     async def stop(self) -> None:
         await self.close_app()
+        await self.surround.stop_sound()
+        await self.surround.stop_loops()
         if self.shell and self.shell.returncode is None:
             try:
                 os.killpg(self.shell.pid, signal.SIGTERM)

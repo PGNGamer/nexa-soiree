@@ -1,0 +1,270 @@
+#!/usr/bin/env python3
+"""The checks behind ci/sound-check.sh. Prints one line per check."""
+import asyncio
+import json
+import struct
+import sys
+import wave
+from pathlib import Path
+
+from nokaze_tv import surround, system
+
+WORK = Path(sys.argv[1])
+STEP_MS = surround.STEP_FRAMES / surround.RATE * 1000
+failed = []
+
+
+def say(name, good, detail=""):
+    print(f"SOUND {name}: {'ok' if good else 'FAILED'}{' - ' + detail if detail else ''}", flush=True)
+    if not good:
+        failed.append(name)
+
+
+async def sh(*cmd, timeout=10):
+    return await system.run(*cmd, timeout=timeout)
+
+
+async def stand_in(name):
+    """A speaker that goes nowhere."""
+    await sh("pw-cli", "create-node", "adapter", '{ factory.name=support.null-audio-sink node.name="%s" node.description="%s" '
+             "media.class=Audio/Sink audio.position=[ FL FR ] monitor.channel-volumes=true object.linger=true }" % (name, name))
+
+
+async def listen(names, seconds, play):
+    """Records what the stand-in speakers were sent, on one clock, while `play` runs."""
+    out = WORK / "heard.wav"
+    out.unlink(missing_ok=True)
+    channels = len(names) * 2
+    rec = await asyncio.create_subprocess_exec(
+        "pw-record", "--target", "0", "-P", "{ node.name=rig }", "--channels", str(channels),
+        "--channel-map", ",".join(f"AUX{n}" for n in range(channels)), "--rate", "48000", str(out),
+        stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL)
+    await asyncio.sleep(1)
+    for n, name in enumerate(names):
+        for side, port in enumerate(("FL", "FR")):
+            await sh("pw-link", f"{name}:monitor_{port}", f"rig:input_AUX{n * 2 + side}")
+    await asyncio.sleep(0.5)
+    await play()
+    await asyncio.sleep(seconds)
+    rec.send_signal(2)
+    await rec.wait()
+    with wave.open(str(out)) as w:
+        ch, n = w.getnchannels(), w.getnframes()
+        raw = struct.unpack(f"<{n * ch}h", w.readframes(n))
+    heard = {}
+    for k, name in enumerate(names):
+        for side in (0, 1):
+            c, hits, i = k * 2 + side, [], 0
+            peak = max((abs(raw[j * ch + c]) for j in range(n)), default=0)
+            while i < n:
+                if abs(raw[i * ch + c]) > max(800, peak * 0.3):
+                    hits.append(i / 48000 * 1000)
+                    i += int(48000 * 0.3)
+                else:
+                    i += 1
+            heard[(name, side)] = {"peak": peak, "hits": hits}
+    return heard
+
+
+def gap(heard, a, b):
+    """How much later b sounds than a, in ms, going by the clicks both got."""
+    x, y = heard[(a, 0)]["hits"], heard[(b, 0)]["hits"]
+    pairs = [(p, min(y, key=lambda q: abs(q - p))) for p in x] if y else []
+    diffs = sorted(q - p for p, q in pairs if abs(q - p) < 280)
+    return diffs[len(diffs) // 2] if diffs else None
+
+
+async def main():
+    box = surround.Surround(system.run, WORK / "sounds")
+    names = ["tv", "rear_l", "rear_r"]
+    for name in names:
+        await stand_in(name)
+    await asyncio.sleep(1)
+    await box.look()
+    say("finds the speakers", [s["sink"] for s in box.present] == sorted(names), str([s["sink"] for s in box.present]))
+
+    plan = {"on": True, "late_ms": 0, "speakers": [
+        {"sink": "tv", "role": "front", "delay_ms": 0}, {"sink": "rear_l", "role": "rear_left", "delay_ms": 80},
+        {"sink": "rear_r", "role": "rear_right", "delay_ms": 130}]}
+    channels = surround.layout(plan["speakers"])
+    await box.keep(plan)
+    await asyncio.sleep(2.5)
+    _, default = await sh("wpctl", "inspect", "@DEFAULT_AUDIO_SINK@")
+    say("apps play to the surround output", surround.SINK in default and box.active)
+    _, quantum = await sh("pw-metadata", "-n", "settings", "0", "clock.force-quantum")
+    say("small steps while it is on", f"'{surround.STEP_FRAMES}'" in quantum or f"value:'{surround.STEP_FRAMES}'" in quantum, quantum.strip().splitlines()[-1][:80] if quantum.strip() else "")
+
+    # Everything at once: each speaker gets the click, single speakers on both of their sides, each at its own time.
+    heard = await listen(names, 5, lambda: box.sound("click", channels, channels))
+    await box.stop_sound()
+    both = all(heard[(n, s)]["peak"] > 3000 for n in names for s in (0, 1))
+    say("every speaker plays, on both of its sides", both, str({f"{n}{'LR'[s]}": heard[(n, s)]["peak"] for n in names for s in (0, 1)}))
+    base = {n: gap(heard, "tv", n) for n in ("rear_l", "rear_r")}
+    want = {"rear_l": 80, "rear_r": 130}
+    spread = base["rear_r"] - base["rear_l"] if None not in base.values() else None
+    say("the delays hold each speaker back", None not in base.values() and all(abs(base[n] - want[n]) <= 2 * STEP_MS + 45 for n in want),
+        f"after the TV: {base}, asked for {want}")
+    say("two speakers of the same kind differ by what was asked", spread is not None and abs(spread - 50) <= STEP_MS + 1,
+        f"{spread} ms between the rears, asked for 50, one step is {STEP_MS:.1f} ms")
+
+    # One channel only goes to its own speaker.
+    heard = await listen(names, 3, lambda: box.sound("click", channels, ["RL"]))
+    await box.stop_sound()
+    say("a channel reaches only its own speaker", heard[("rear_l", 0)]["peak"] > 3000 and max(heard[(n, s)]["peak"] for n in ("tv", "rear_r") for s in (0, 1)) < 300,
+        str({n: heard[(n, 0)]["peak"] for n in names}))
+
+    # Ordinary stereo sound, here on the left only: the fill carries it to the rear speakers.
+    stereo = surround.click_track(WORK / "stereo.wav", 2, [0], seconds=4)
+
+    async def play_stereo():
+        await asyncio.create_subprocess_exec("pw-cat", "-p", "--target", surround.SINK, str(stereo),
+                                             stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL)
+
+    got = {}
+    for mode in ("effect", "same", "off"):
+        plan["fill"] = mode
+        await box.keep(plan)
+        await asyncio.sleep(2)
+        heard = await listen(names, 4.5, play_stereo)
+        got[mode] = {n: heard[(n, 0)]["peak"] for n in names}
+    front = got["effect"]["tv"]
+    say("stereo sound also plays on the rear speakers", front > 3000 and got["effect"]["rear_l"] > front * 0.4 and got["effect"]["rear_r"] > front * 0.2, str(got["effect"]))
+    say("'same on every speaker' copies each side", got["same"]["rear_l"] > front * 0.8 and got["same"]["rear_r"] < 300, str(got["same"]))
+    say("'front only' leaves the rear speakers silent", got["off"]["tv"] > 3000 and max(got["off"]["rear_l"], got["off"]["rear_r"]) < 300, str(got["off"]))
+    plan["fill"] = "effect"
+    await box.keep(plan)
+
+    # Moving one speaker later by 40 ms shows up as 40 ms.
+    plan["speakers"] = surround.shift(plan["speakers"], "rear_r", 40)
+    await box.keep(plan)
+    await asyncio.sleep(2.5)
+    heard = await listen(names, 5, lambda: box.sound("click", channels, channels))
+    await box.stop_sound()
+    after = gap(heard, "tv", "rear_r")
+    say("moving a speaker 40 ms later moves it 40 ms", after is not None and abs((after - base["rear_r"]) - 40) <= STEP_MS + 1, f"{base['rear_r']} -> {after}")
+
+    # The volume keys turn every speaker down together.
+    loud = heard[("rear_l", 0)]["peak"]
+    await sh("wpctl", "set-volume", "@DEFAULT_AUDIO_SINK@", "0.5")
+    heard = await listen(names, 3, lambda: box.sound("click", channels, channels))
+    await box.stop_sound()
+    quiet = heard[("rear_l", 0)]["peak"]
+    say("the volume keys reach every speaker", 0 < quiet < loud * 0.6, f"{loud} -> {quiet}")
+    await sh("wpctl", "set-volume", "@DEFAULT_AUDIO_SINK@", "1.0")
+
+    # A microphone sets the timing. The stand-in room: every speaker is slow by its own amount
+    # before its sound reaches the "microphone", as Bluetooth speakers are.
+    await stand_in("room")
+    slow = {"tv": 0.02, "rear_l": 0.18, "rear_r": 0.24}
+    for name, seconds in slow.items():
+        await asyncio.create_subprocess_exec(
+            "pw-loopback", "-n", f"air-{name}", "--delay", str(seconds),
+            "--capture-props", '{ target.object="%s" stream.capture.sink=true node.name="air_take_%s" }' % (name, name),
+            "--playback-props", '{ target.object="room" node.name="air_give_%s" }' % name,
+            stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL)
+    await asyncio.sleep(2)
+    plan["speakers"] = [dict(s, delay_ms=0) for s in plan["speakers"]]
+    await box.keep(plan)
+    await asyncio.sleep(2)
+    first = await box.calibrate(plan, "room:monitor_FL")
+    raw = first["heard"]
+    say("the microphone hears how slow each speaker is", not first["missed"] and len(raw) == 3
+        and abs((raw["rear_l"] - raw["tv"]) - 160) <= STEP_MS + 2 and abs((raw["rear_r"] - raw["tv"]) - 220) <= STEP_MS + 2,
+        f"heard {raw} ms, the room makes them {dict((k, int(v * 1000)) for k, v in slow.items())} ms slow")
+    plan["speakers"], plan["late_ms"] = first["speakers"], first["late_ms"] or 0
+    await box.keep(plan)
+    await asyncio.sleep(2.5)
+    again = await box.calibrate(plan, "room:monitor_FL")
+    spread = max(again["heard"].values()) - min(again["heard"].values()) if again["heard"] else None
+    say("after that every speaker arrives together", spread is not None and not again["missed"] and spread <= STEP_MS + 2,
+        f"now {again['heard']} ms, delays {dict((s['sink'], s['delay_ms']) for s in plan['speakers'])}")
+    total = surround.lateness(plan)
+    say("and it knows how late the sound is against the picture", abs(total - max(again["heard"].values())) <= 2 * STEP_MS + 2,
+        f"noted {total} ms, measured {max(again['heard'].values())} ms")
+    silent = await stand_in("nobody") or await box.hear("nobody:monitor_FL", channels, ["FL", "FR"])
+    say("a microphone that hears nothing is not trusted", silent is None or silent[1] < surround.SURE, str(silent))
+    plan["late_ms"] = 0
+    await box.stop_sound()
+    await sh("pkill", "-f", "pw-loopback -n air-")
+    for name in ("room", "nobody"):
+        _, dump = await sh("pw-dump")
+        await sh("pw-cli", "destroy", str(next(o["id"] for o in json.loads(dump) if (o.get("info") or {}).get("props", {}).get("node.name") == name)))
+    await box.keep(plan)
+    await asyncio.sleep(2)
+
+    # Lip-sync. A player can only hold the picture back if it is told how late the sound is.
+    # These lines are for reading, not pass or fail: they show what this version of the sound system passes on.
+    async def told():
+        """How late each of our outputs says the sound is, in ms, as a player on the front left channel sees it."""
+        _, dump = await sh("pw-dump")
+        objects = json.loads(dump)
+        names = {o["id"]: ((o.get("info") or {}).get("props") or {}).get("node.name") for o in objects}
+        out = {}
+        for o in objects:
+            info = o.get("info") or {}
+            props = info.get("props") or {}
+            if not o.get("type", "").endswith("Port") or props.get("port.name") not in ("playback_FL", "input_FL"):
+                continue
+            ms = max((l.get("maxNs", 0) / 1e6 + l.get("maxRate", 0) / 48 + l.get("maxQuantum", 0) * STEP_MS
+                      for l in (info.get("params") or {}).get("Latency") or []), default=0)
+            out[names.get(props.get("node.id"))] = round(ms)
+        return {k: v for k, v in out.items() if k in (surround.SINK, surround.MIX, "soiree_take_1", "soiree_mixer_take", "tv")}
+
+    real = surround.lateness
+    surround.lateness = lambda plan: 0          # first without Soirée's own note, to see what passes along by itself
+    plan["speakers"] = [dict(s, delay_ms=100) if s["sink"] == "tv" else s for s in plan["speakers"]]
+    box.late_set = None
+    await box.keep(plan)
+    await box.sound("hiss", channels, channels)
+    await asyncio.sleep(2.5)
+    print(f"SOUND lip-sync, front held back 100 ms, nothing said by Soirée: {await told()}", flush=True)
+    _, dump = await sh("pw-dump")
+    tv = next(o["id"] for o in json.loads(dump) if (o.get("info") or {}).get("props", {}).get("node.name") == "tv")
+    code, out = await sh("pw-cli", "set-param", str(tv), "ProcessLatency", "{ ns = 150000000 }")
+    await asyncio.sleep(1.5)
+    print(f"SOUND lip-sync, and the front speaker itself says it is 150 ms slow: {await told()}", flush=True)
+    surround.lateness = real
+    plan["late_ms"] = 40
+    await box.keep(plan)
+    await asyncio.sleep(1.5)
+    heard = await told()
+    print(f"SOUND lip-sync, with Soirée's own note of {real(plan)} ms: {heard}", flush=True)
+    print(f"SOUND players are told the sound is late: {'yes' if heard.get(surround.SINK, 0) >= 100 else 'NO (not fatal)'}", flush=True)
+    await box.stop_sound()
+    plan["late_ms"] = 0
+
+    # A rear speaker is switched off: the others carry on and nothing loops back.
+    _, dump = await sh("pw-dump")
+    rear = next(o["id"] for o in json.loads(dump) if (o.get("info") or {}).get("props", {}).get("node.name") == "rear_l")
+    await sh("pw-cli", "destroy", str(rear))
+    await asyncio.sleep(1.5)
+    _, links = await sh("pw-link", "-l")
+    howl, port = [], ""
+    for line in links.splitlines():         # nothing of ours may end up playing into our own outputs
+        if not line.startswith(" "):
+            port = line.strip()
+        elif "soiree_give" in line and "soiree_" in port and "soiree_give" not in port and "soiree_take" not in port:
+            howl.append(f"{line.strip()} {port}")
+    await box.keep(plan)
+    await asyncio.sleep(2)
+    say("a speaker that goes away leaves no loop", not howl and "rear_l" not in box.loops and box.active, f"carriers left: {sorted(box.loops)}")
+    heard = await listen(["tv", "rear_r"], 3, lambda: box.sound("click", channels, channels))
+    await box.stop_sound()
+    say("the others carry on", heard[("tv", 0)]["peak"] > 3000 and heard[("rear_r", 0)]["peak"] > 3000)
+
+    # The front speaker goes away: surround stands down and sound returns to the ordinary output.
+    _, dump = await sh("pw-dump")
+    tv = next(o["id"] for o in json.loads(dump) if (o.get("info") or {}).get("props", {}).get("node.name") == "tv")
+    await sh("pw-cli", "destroy", str(tv))
+    await asyncio.sleep(1)
+    await box.keep(plan)
+    await asyncio.sleep(1)
+    _, dump = await sh("pw-dump")
+    _, quantum = await sh("pw-metadata", "-n", "settings", "0", "clock.force-quantum")
+    say("without a front speaker it stands down", surround.own_sink(dump) is None and surround.own_sink(dump, surround.MIX) is None
+        and not box.loops and not box.mixer and not box.active,
+        f"step setting now: {quantum.strip().splitlines()[-1][:70] if quantum.strip() else ''}")
+    return 1 if failed else 0
+
+
+sys.exit(asyncio.run(main()))

@@ -89,14 +89,20 @@ async def wifi_join(ssid: str, password: str | None) -> str | None:
 
 # Bluetooth controllers -----------------------------------------------------
 
-async def bluetooth_find(seconds: int = 12) -> list[dict]:
+def is_speaker(info: str) -> bool:
+    """A speaker, soundbar or headphones, going by what the device says about itself."""
+    return "Icon: audio-" in info or "0000110b-0000-1000-8000-00805f9b34fb" in info.lower()
+
+
+async def bluetooth_find(seconds: int = 12, speakers: bool = False) -> list[dict]:
+    """Controllers and remotes nearby, or speakers when asked for those."""
     await run("bluetoothctl", "power", "on", timeout=8)
     await run("bluetoothctl", "--timeout", str(seconds), "scan", "on", timeout=seconds + 6)
     _, out = await run("bluetoothctl", "devices", timeout=8)
     found = []
     for mac, name in re.findall(r"^Device ((?:[0-9A-F]{2}:){5}[0-9A-F]{2}) (.+)$", out, re.M):
         _, info = await run("bluetoothctl", "info", mac, timeout=8)
-        if is_input(name, info):
+        if is_speaker(info) if speakers else is_input(name, info):
             found.append({"mac": mac, "name": name, "paired": "Paired: yes" in info,
                           "connected": "Connected: yes" in info})
     return found
