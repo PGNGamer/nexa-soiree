@@ -1289,8 +1289,9 @@ class Surround:
             out.unlink(missing_ok=True)         # what the microphone heard is not kept
         return all3[0::3], all3[1::3], all3[2::3]
 
-    async def calibrate(self, plan: dict, port: str, tell=None) -> dict:
-        """Listens to each speaker in turn through a microphone: first the timing notes, then a sweep. Changes nothing
+    async def calibrate(self, plan: dict, port: str, tell=None, timing_only: bool = False) -> dict:
+        """Listens to each speaker in turn through a microphone: first the timing notes, then a sweep. With
+        `timing_only` the sweep is left out where the notes were clear: that is the quick pass for checking. Changes nothing
         itself: it returns {"speakers": the plan's speakers with new delays, "late_ms": or None, "heard": {speaker: ms
         late before}, "missed": [speakers that weren't heard], "curves": {speaker: how it sounds, see tone.py},
         "levels": {speaker: how loud it is at full volume, in dB}}."""
@@ -1345,9 +1346,9 @@ class Surround:
                 audible = bool(quiet and self.heard_level > 2 * quiet["rms"])
                 if timed:
                     heard[s["sink"]] = got[0]
-                if True:                                        # the gliding tone, also when the notes were not clear: it can time a speaker too
+                if not (timing_only and timed):                 # the gliding tone, also when the notes were not clear: it can time a speaker too
                     sound = None
-                    for again in range(3):                      # someone talking, a door: that sweep is thrown away and played again
+                    for again in range(1 if timing_only else 3):                      # someone talking, a door: that sweep is thrown away and played again
                         if again and tell:
                             await tell({"label": s.get("label") or s["sink"], "n": n + 1, "of": len(todo), "again": True})
                         new = await self.sound_of(port, channels, ROLES[s["role"]]["take"], quiet)
@@ -1367,7 +1368,7 @@ class Surround:
                             heard[s["sink"]] = int(round(sound["late_ms"]))
                             by_tone.append(s["sink"])
                             log.info("%s: the notes were not clear (%s), timed from the gliding tone: %d ms", s.get("label") or s["sink"], got, heard[s["sink"]])
-                    if sound:                                   # at the volume it has now; worked back to full volume
+                    if sound and not timing_only:               # at the volume it has now; worked back to full volume
                         curves[s["sink"]] = sound["bands"]
                         levels[s["sink"]] = sound["level"] - 60 * math.log10(max(0.1, min(1.0, float(s.get("volume", 1.0)))))
                         unsure[s["sink"]] = sound.get("unsure", [])

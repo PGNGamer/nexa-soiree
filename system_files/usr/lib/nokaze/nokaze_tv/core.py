@@ -28,6 +28,8 @@ HERE = Path(__file__).parent
 CHROME = "com.google.Chrome"
 COLORS = ["#d8b26a", "#7fb4c9", "#c98a7f", "#94b98a", "#a99bd1", "#cfcfc4"]
 HOME, APP = "home", "app"            # Sway workspaces
+MEASURE_PASSES = 3              # measuring with a microphone: once to set everything, then up to twice more to check the timing
+CLOSE_ENOUGH_MS = 3             # speakers this close together in time are left alone: Bluetooth speakers wobble by about that much
 APP_ERRORS = (aiohttp.ClientError, ConnectionError, asyncio.TimeoutError, OSError, KeyError, ValueError)
 
 
@@ -1266,22 +1268,25 @@ class Core:
         if not port:
             raise Refused("That microphone gives no sound.")
 
+        passes = [1]
+
         async def tell(step):
-            self.listening = step
+            self.listening = {**step, "pass": passes[0]}
             await self.push()
 
         before = {s["sink"]: int(s.get("delay_ms", 0)) for s in plan["speakers"]}
-        self.listening = {"label": "", "n": 0, "of": len(plan["speakers"])}
+        self.listening = {"label": "", "n": 0, "of": len(plan["speakers"]), "pass": 1}
         try:
             got = await self.surround.calibrate(plan, port, tell)
         except surround.Problem as e:
-            raise Refused(str(e)) from e
-        finally:
             self.listening = None
+            raise Refused(str(e)) from e
         speakers, quiet = got["speakers"], []
         at_seat = (plan.get("mic") or {}).get("where") != "front"       # by the TV the front sounds louder than it is at the seat
         noisy = set(got.get("noisy") or ())
-        if got["curves"]:                       # a speaker that was only ever heard through other noise keeps what it had
+        # Loudness and room correction are made for the seat, so they are only set from a measurement at the seat: bass
+        # and tone differ from spot to spot in a room, and by the TV the microphone would hear another room than you do.
+        if got["curves"] and at_seat:           # a speaker that was only ever heard through other noise keeps what it had
             clean = {k: v for k, v in got["curves"].items() if k not in noisy}
             speakers, quiet = tone.tune(speakers, clean, {k: v for k, v in got["levels"].items() if k in clean},
                                         set_loudness=at_seat and not noisy, unsure=got.get("unsure"))
@@ -1291,18 +1296,47 @@ class Core:
         plan["measured"] = {"at": datetime.now().strftime("%d %b, %H:%M"), "heard": len(got["heard"]), "of": len(plan["speakers"])}
         await self.surround_changed()
         slowest = max(got["heard"].values())
+        # Then it checks its own work: every speaker once more, now with its delay in place. What is still off is
+        # put right and checked again. A few ms is as close as Bluetooth speakers stay, so that much is left alone.
+        left_over = None
+        try:
+            while len(got["heard"]) >= 2 and passes[0] < MEASURE_PASSES:
+                passes[0] += 1
+                self.listening = {"label": "", "n": 0, "of": len(plan["speakers"]), "pass": passes[0]}
+                await self.push()
+                await asyncio.sleep(1.0)
+                try:
+                    check = await self.surround.calibrate(plan, port, tell, timing_only=True)
+                except surround.Problem:
+                    break                               # nothing heard this time: what the first pass set stays
+                now = {s["sink"]: int(s.get("delay_ms", 0)) for s in plan["speakers"]}
+                moves = {s["sink"]: int(s.get("delay_ms", 0)) - now[s["sink"]] for s in check["speakers"] if s["sink"] in check["heard"]}
+                left_over = max(moves.values(), default=0) - min(moves.values(), default=0) if len(moves) >= 2 else None
+                log.info("Measuring, pass %d: still off by %s ms (%s)", passes[0], left_over, moves)
+                if left_over is None or left_over <= CLOSE_ENOUGH_MS:
+                    break
+                for s in plan["speakers"]:              # only the delays: loudness and room correction stay as the first pass set them
+                    s["delay_ms"] = next((int(c.get("delay_ms", 0)) for c in check["speakers"] if c["sink"] == s["sink"]), s["delay_ms"])
+                if check["late_ms"] is not None:
+                    plan["late_ms"] = check["late_ms"]
+                await self.surround_changed()
+                if passes[0] == MEASURE_PASSES:
+                    left_over = None                    # put right once more, but not checked after that
+        finally:
+            self.listening = None
 
         def biggest(s):
             """The strongest thing room correction does to a speaker, for telling the owner."""
             eq = s.get("eq") or []
             return max(eq, key=lambda f: abs(f[2])) if s["sink"] in got["curves"] and eq else None
-        return {"late": surround.lateness(plan), "loudness_set": at_seat and bool(got["levels"]) and not noisy, "noise": bool(noisy), "speakers": [
+        return {"late": surround.lateness(plan), "loudness_set": at_seat and bool(got["levels"]) and not noisy, "noise": bool(noisy),
+                "passes": passes[0], "left_over_ms": left_over, "at_seat": at_seat, "speakers": [
             {"label": s.get("label") or s["sink"], "heard": s["sink"] in got["heard"], "delay_ms": s["delay_ms"],
              "was_off_ms": slowest - got["heard"][s["sink"]] if s["sink"] in got["heard"] else None,
-             "changed_ms": s["delay_ms"] - before[s["sink"]], "volume": s.get("volume", 1.0), "too_quiet": s["sink"] in quiet,
+             "changed_ms": int(s["delay_ms"]) - before[s["sink"]], "volume": s.get("volume", 1.0), "too_quiet": s["sink"] in quiet,
              "sounded": s["sink"] in got["curves"], "noisy": s["sink"] in noisy,
              "by_tone": s["sink"] in got.get("by_tone", []), "unclear": s["sink"] in got.get("unclear", []),
-             "filters": len(s.get("eq") or []) if s["sink"] in got["curves"] and s["sink"] not in noisy else None,
+             "filters": len(s.get("eq") or []) if at_seat and s["sink"] in got["curves"] and s["sink"] not in noisy else None,
              "biggest": biggest(s)} for s in plan["speakers"]]}
 
     async def op_surround_correct(self, a):

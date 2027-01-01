@@ -838,18 +838,26 @@ function measurePage() {
   load();
   return new List('Measure', () => {
     const l = st.surround.listening;
+    if (busy && l?.pass > 1) return [{label: l.label ? `Checking ${l.label}` : 'Checking the timing', value: l.n ? `${l.n} of ${l.of}` : '', always: true,
+      note: `Pass ${l.pass}. Every speaker plays once more, now with its delay in place, to see that they really arrive together. What is still off is put right and checked again.`}];
     if (busy) return [{label: l?.label ? `Listening to ${l.label}` : 'Listening to the room', value: l?.n ? `${l.n} of ${l.of}` : '', always: true,
       note: l?.wait ? 'Someone is talking or something is making noise. Waiting for a calmer moment.' : l?.again ? 'There was other noise, like someone talking. That part is played once more.' : l?.label ? 'A few soft notes, then one gliding tone. About 15 seconds for each speaker.' : 'First the room by itself, so its own steady noise is known.'}];
     if (!mics) return [{label: 'Looking for a microphone', off: true}];
     if (!mic) return [{label: 'Look again', note: 'No microphone found. Plug a USB microphone or a webcam into this box.', always: true, act: load}];
     return [
-      {label: result ? 'Measure again' : 'Start', note: result ? 'A second time shows what is left over. A few ms is as close as it gets.' : 'About 15 seconds for each speaker. The microphone listens at its highest setting.', always: true, act: run},
+      {label: result ? 'Measure again' : 'Start', note: result ? '' : 'About 15 seconds for each speaker, then it checks its own work. The microphone listens at its highest setting.', always: true, act: run},
       {label: 'Microphone', value: mic.label, off: mics.length < 2, act: () => choose('Microphone', mics.map(m => [m.source, m.label]), mic.source, v => { mic = mics.find(m => m.source === v); })},
-      ...(result ? result.speakers.map((s, n) => ({label: s.label, gap: n === 0,
+      result && {label: 'Timing', gap: true, always: true,
+        value: result.passes < 2 ? 'Set, not checked' : result.left_over_ms === null ? 'Set again, not checked after' : result.left_over_ms <= 3 ? (result.left_over_ms ? `Checked: within ${ms(result.left_over_ms)}` : 'Checked: together') : `Still ${ms(result.left_over_ms)} apart`,
+        note: result.passes < 2 ? 'Only one speaker was heard, so there was nothing to compare.'
+          : result.left_over_ms === null ? `Measured ${result.passes} times. The speakers were still apart on the last pass and were put right once more. Measure again to see where they are now.`
+          : result.left_over_ms <= 3 ? `Measured ${result.passes} times: after setting the delays, every speaker was played again and they arrived together. A few ms is as close as Bluetooth speakers stay.`
+          : `Measured ${result.passes} times and they still don't arrive together. A speaker whose lateness keeps changing does this: switch it off and on, then measure again.`},
+      ...(result ? result.speakers.map((s, n) => ({label: s.label,
         value: !s.heard ? 'Not heard' : `${s.delay_ms ? `Waits ${ms(s.delay_ms)}` : 'Slowest, no wait'}${result.loudness_set ? `, volume ${Math.round(s.volume * 100)}%` : ''}`, note: told(s), always: true})) : []),
       result && {label: 'Sound behind the picture', value: ms(result.late)},
-      result && !result.loudness_set && {label: 'Loudness not set', off: true, always: true,
-        note: result.noise ? 'Other noise got in the way for at least one speaker, so the loudness of all was left as it was. Measure again when the room is calm.' : 'By the TV the microphone hears the front speakers louder than you do. Set the loudness under Fine-tune, or measure once from your seat.'},
+      result && !result.loudness_set && {label: result.at_seat ? 'Loudness not set' : 'Loudness and room correction not set', off: true, always: true,
+        note: result.noise ? 'Other noise got in the way for at least one speaker, so the loudness of all was left as it was. Measure again when the room is calm.' : 'They are made for your seat: bass and tone are different in every spot of a room. From by the TV only the timing is set. Measure once from your seat for the rest.'},
     ];
   }, st.surround.mic.where === 'front' ? `The microphone is set as standing by the TV, with your seat ${feet(st.surround.mic.distance_m)} away. Set the volume to where you usually listen.` : 'Put the microphone where you sit, pointing up at the ceiling so no speaker is favoured, and set the volume to where you usually listen.');
 }

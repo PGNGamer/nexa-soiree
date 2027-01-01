@@ -2167,3 +2167,102 @@ def test_timing_holds_up_when_speaker_and_microphone_run_on_their_own_clocks(tmp
         assert not (got and got["clear"])
         xn, _ = room(notes, 100)
         assert surround.arrival(xn, np.resize(noise, len(xn)))[1] < surround.SURE
+
+
+def test_measuring_checks_its_own_work_and_sets_loudness_only_from_the_seat(tmp_path, monkeypatch):
+    from nokaze_tv import core as c, tone
+    core, ran = make_core(tmp_path, monkeypatch)
+    names = ["bar", "a", "b"]
+    plan = core.surround_plan()
+    plan.update(on=True, speakers=[speaker("bar", "front"), speaker("a", "rear_left"), speaker("b", "rear_right")])
+    box = core.surround
+    box.active, box.mics = True, [{"source": "mic", "label": "Mic"}]
+    box.present = [{"id": n, "sink": s, "label": s, "bluetooth": False} for n, s in enumerate(names)]
+    flat = [0.0] * len(tone.BANDS)
+    asked, script = [], []
+
+    async def nothing(*a, **k):
+        return None
+
+    async def port(source):
+        return "mic:capture_MONO"
+
+    async def calibrate(plan, port, tell=None, timing_only=False):
+        asked.append(timing_only)
+        lateness = script.pop(0)                          # how late each speaker really is at that moment, before its delay
+        if lateness is None:
+            raise surround.Problem("nothing heard")
+        heard = {s["sink"]: lateness[s["sink"]] + s["delay_ms"] for s in plan["speakers"] if s["sink"] in lateness}
+        speakers, late = surround.settle(plan["speakers"], surround.at_seat(heard, plan["speakers"], plan.get("mic")))
+        return {"speakers": speakers, "late_ms": late, "heard": heard, "missed": [n for n in names if n not in heard],
+                "curves": {} if timing_only else {n: flat for n in heard}, "levels": {} if timing_only else {n: -6.0 if n == "b" else 0.0 for n in heard},
+                "unsure": {}, "noisy": [], "room": None, "swept": {}, "by_tone": [], "unclear": []}
+    box.look, box.keep, box.mic_port, box.calibrate = nothing, nothing, port, calibrate
+    delays = lambda: {s["sink"]: s["delay_ms"] for s in plan["speakers"]}
+
+    # Right the first time: one more pass confirms it, and that is all.
+    steady = {"bar": 60, "a": 180, "b": 240}
+    script[:] = [steady, steady]
+    got = go(core.op_surround_measure({"source": "mic"}))
+    assert asked == [False, True] and delays() == {"bar": 180, "a": 60, "b": 0}
+    assert got["passes"] == 2 and got["left_over_ms"] == 0 and got["at_seat"] and got["loudness_set"]
+    assert [s["volume"] for s in plan["speakers"]][2] == 1.0 and plan["speakers"][0]["volume"] < 0.9      # the quiet one sets the level
+    # A speaker whose lateness had changed by the time it was checked: put right, and checked once more.
+    asked.clear()
+    script[:] = [steady, {**steady, "a": 195}, {**steady, "a": 195}]
+    got = go(core.op_surround_measure({"source": "mic"}))
+    assert asked == [False, True, True] and delays() == {"bar": 180, "a": 45, "b": 0}
+    assert got["passes"] == 3 and got["left_over_ms"] == 0
+    # A couple of ms is left alone: Bluetooth speakers wobble by that much, and chasing it helps nobody.
+    asked.clear()
+    script[:] = [steady, {**steady, "a": 182}]
+    got = go(core.op_surround_measure({"source": "mic"}))
+    assert asked == [False, True] and delays()["a"] == 60 and got["left_over_ms"] == 2
+    # One that keeps changing: put right after the last pass too, and said not to be checked after that.
+    asked.clear()
+    script[:] = [steady, {**steady, "a": 200}, {**steady, "a": 170}]
+    got = go(core.op_surround_measure({"source": "mic"}))
+    assert asked == [False, True, True] and delays()["a"] == 70 and got["passes"] == 3 and got["left_over_ms"] is None
+    # Nothing heard on the check: what the first pass set stays.
+    asked.clear()
+    script[:] = [steady, None]
+    got = go(core.op_surround_measure({"source": "mic"}))
+    assert delays() == {"bar": 180, "a": 60, "b": 0} and got["left_over_ms"] is None and core.listening is None
+    # With the microphone by the TV only the timing is set: loudness and room correction are made for the seat.
+    for s in plan["speakers"]:
+        s["volume"], s["eq"] = 1.0, [[100.0, 3.0, -3.0]]
+    plan["mic"] = {"where": "front", "distance_m": 3.0}
+    asked.clear()
+    script[:] = [steady, steady]
+    got = go(core.op_surround_measure({"source": "mic"}))
+    assert not got["at_seat"] and not got["loudness_set"] and all(s["volume"] == 1.0 and s["eq"] == [[100.0, 3.0, -3.0]] for s in plan["speakers"])
+    assert all(row["filters"] is None for row in got["speakers"]) and got["passes"] == 2
+
+
+def test_a_pitch_that_rings_is_turned_down_and_the_microphones_own_colour_is_left_alone():
+    from nokaze_tv import tone
+    import math
+    at = lambda hz: tone.BANDS.index(min(tone.BANDS, key=lambda b: abs(b - hz)))
+    # The front speaker as a microphone with a bright top hears it: rising smoothly above 3 kHz, and one pitch, 800 Hz, ringing.
+    bright = [4.0 * min(1.0, max(0.0, math.log2(c / 3000))) for c in tone.BANDS]
+    front = list(bright)
+    front[at(800)] += 6.0
+    filters = tone.design(front)
+    assert len(filters) == 1 and abs(filters[0][0] - 800) < 10 and filters[0][1] == 3.0 and -6.0 <= filters[0][2] <= -4.0   # one narrow cut, there
+    assert tone.design(bright) == []                                    # a smooth slope is not the speaker's fault: nothing done
+    dip = list(bright)
+    dip[at(1600)] -= 8.0
+    assert tone.design(dip) == []                                       # a hole is sound cancelling itself at the seat: lifting it only strains the speaker
+    wild = list(bright)
+    wild[at(2000)] += 15.0
+    assert tone.design(wild)[0][2] == tone.RING_DEEPEST                 # never more than 6 dB, whatever it heard
+    # The others are brought towards the front as it sounds once that is put right, not made to ring along.
+    plan = [speaker("bar", "front"), speaker("a", "rear_left")]
+    tuned, _ = tone.tune(plan, {"bar": front, "a": list(bright)}, {"bar": 0.0, "a": 0.0})
+    by = {s["sink"]: s for s in tuned}
+    assert len(by["bar"]["eq"]) == 1 and by["a"]["eq"] == []
+    honky = list(bright)
+    honky[at(800)] += 6.0                                               # a rear speaker that rings the same way loses it too
+    tuned, _ = tone.tune(plan, {"bar": front, "a": honky}, {"bar": 0.0, "a": 0.0})
+    cut = {s["sink"]: s for s in tuned}["a"]["eq"]
+    assert len(cut) == 1 and abs(cut[0][0] - 800) < 10 and cut[0][2] <= -4.0

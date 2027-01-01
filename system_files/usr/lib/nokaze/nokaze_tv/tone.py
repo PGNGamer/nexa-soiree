@@ -7,8 +7,10 @@ with what was sent. Two things are done with that:
 - Loudness: how loud the speaker is in the range of voices, so all speakers can be
   set equally loud where you sit.
 - Room correction: a few gentle filters per speaker. Rooms make some low notes boom;
-  those are turned down. And the other speakers are brought towards the sound of the
-  front speaker, so a voice doesn't change colour as it moves around the room.
+  those are turned down. A single pitch that rings out over its neighbours, which is
+  what makes voices muddy, honky or harsh, is turned down on the front speaker. And
+  the other speakers are brought towards the sound of the front speaker, so a voice
+  doesn't change colour as it moves around the room.
 
 A room is never silent. Two kinds of noise are told apart:
 
@@ -36,6 +38,7 @@ LOW, HIGH, SWEEP_SECONDS = 40.0, 14000.0, 2.8
 BANDS = [50 * 2 ** (n / 3) for n in range(24)]         # a third of an octave apart, 50 Hz to 10 kHz
 MOST_FILTERS = 6
 DEEPEST, HIGHEST = -9.0, 4.0                            # how far a pitch may be turned down and up, in dB
+RING, RING_DEEPEST = 3.0, -6.0                          # a single pitch this far over its neighbours rings; it is turned down by at most this
 WORTH = 2.0                                             # smaller differences than this are left alone
 CLEAR_DB = 6.0                                          # a pitch must stand this far above the room's steady noise to be judged
 LOUDER_DB = 8.0                                         # other noise counts when it is this far above the room's steady noise ...
@@ -193,8 +196,10 @@ def design(bands: list[float], like: list[float] | None = None, skip=()) -> list
             wrong.append(max(0.0, own[i] - trend[i], own[i] - 4.0))  # that towers over the voices. Some lift down there is wanted.
         elif wish is not None:
             wrong.append(own[i] - wish[i])                          # brighter or duller than the front speaker there
-        else:
-            wrong.append(0.0)
+        else:                                                       # the front speaker itself: one pitch that rings out over
+            ring = own[i] - trend[i]                                # its neighbours. That is the speaker or the room, and it
+            wrong.append(ring if ring >= RING else 0.0)             # muddies voices. A dip is left alone, and so is a broad
+                                                                    # slope: that may just as well be the microphone's own colour.
     filters: list[list[float]] = []
     for _ in range(MOST_FILTERS):
         worst = max(range(len(BANDS)), key=lambda i: abs(wrong[i]))
@@ -203,10 +208,13 @@ def design(bands: list[float], like: list[float] | None = None, skip=()) -> list
         beside = [wrong[i] for i in (worst - 1, worst + 1) if 0 <= i < len(BANDS)]
         wide = all(v * wrong[worst] > 0 and abs(v) >= abs(wrong[worst]) / 2 for v in beside)
         q = 1.4 if wide else 3.0                                    # a broad slope, or one note
-        gain = max(DEEPEST, min(HIGHEST, -wrong[worst]))
+        gain = max(DEEPEST if BANDS[worst] <= 250 or wish is not None else RING_DEEPEST, min(HIGHEST, -wrong[worst]))
         filters.append([round(BANDS[worst], 1), q, round(gain, 1)])
         wrong = [w + peaking_db(BANDS[worst], q, gain, c) for w, c in zip(wrong, BANDS)]
-        if gain in (DEEPEST, HIGHEST):
+        # Where only too much counts (the low notes, and everything on the front speaker), the little a cut takes from
+        # the pitches beside it is not made up for with a lift.
+        wrong = [max(0.0, w) if c <= 250 or wish is None else w for w, c in zip(wrong, BANDS)]
+        if gain in (DEEPEST, HIGHEST, RING_DEEPEST):
             wrong[worst] = 0.0                                      # as far as it may go there: don't come back for more
     return sorted(filters)
 
@@ -242,11 +250,14 @@ def tune(speakers: list[dict], curves: dict[str, list[float]], levels: dict[str,
     subs = {s["sink"] for s in speakers if s.get("role") == "sub"}
     front = next((s["sink"] for s in speakers if s.get("role") in ("front", "front_left") and s["sink"] in curves), None)
     out, loud = [], {}
+    # The front speaker first: its booming low notes and any pitch that rings. The others are then brought towards
+    # how the front sounds with that put right, so they are not made to ring along with it.
+    aim = after(curves[front], design(curves[front], None, set((unsure or {}).get(front, ())))) if front is not None else None
     for s in speakers:
         s = dict(s)
         if s["sink"] in curves and s["sink"] not in subs:
             skip = set((unsure or {}).get(s["sink"], ())) | set((unsure or {}).get(front, ()))
-            s["eq"] = design(curves[s["sink"]], None if s["sink"] == front or front is None else curves[front], skip)
+            s["eq"] = design(curves[s["sink"]], None if s["sink"] == front or front is None else aim, skip)
             if s["sink"] in levels:                     # how loud it will be with its filters in place
                 def voices(curve):
                     part = [v for c, v in zip(BANDS, curve) if 450 <= c <= 2300]
