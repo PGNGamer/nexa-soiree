@@ -619,16 +619,26 @@ class Surround:
             "pw-record", "--target", "0", "-P", "{ node.name=soiree_ear }", "--channels", "2", "--channel-map", "AUX0,AUX1",
             "--rate", str(RATE), "--format", "s16", str(out), **quiet)
         try:
-            await asyncio.sleep(0.9)
-            await self.run("pw-link", f"{INNER}:monitor_{sounding[0]}", "soiree_ear:input_AUX0", timeout=6)
-            await self.run("pw-link", port, "soiree_ear:input_AUX1", timeout=6)
+            wires = ((f"{INNER}:monitor_{sounding[0]}", "soiree_ear:input_AUX0"), (port, "soiree_ear:input_AUX1"))
+            for _ in range(16):                     # the recorder takes a moment to show up, longer on a busy box
+                await asyncio.sleep(0.25)
+                _, there = await self.run("pw-link", "-i", timeout=6)
+                if "soiree_ear:input_AUX1" in there:
+                    break
+            for a, b in wires:
+                code, said = await self.run("pw-link", a, b, timeout=6)
+                if code != 0:
+                    log.warning("Listening for %s: could not connect %s to the recorder: %s", "+".join(sounding), a, said.strip()[:120])
+                    return None
             await asyncio.sleep(0.5)
             index = [channels.index(c) for c in sounding]
             path = pulses(self.folder / f"pulses-{'-'.join(channels)}-{'-'.join(sounding)}.wav", len(channels), index)
             play = await asyncio.create_subprocess_exec(
                 "pw-cat", "-p", "--target", SINK, "--channels", str(len(channels)), "--channel-map", ",".join(channels),
                 "-P", "{ stream.dont-remix=true }", str(path), **quiet)
-            await asyncio.wait_for(play.wait(), 20)
+            if await asyncio.wait_for(play.wait(), 20) != 0:
+                log.warning("Listening for %s: the test sound could not be played.", "+".join(sounding))
+                return None
             await asyncio.sleep(FARTHEST_MS / 1000 + 0.2)
         finally:
             if ear.returncode is None:
@@ -646,7 +656,12 @@ class Surround:
             return None
         if sys.byteorder == "big":
             both.byteswap()
-        return arrival(both[0::2], both[1::2])
+        sent, heard = both[0::2], both[1::2]
+        got = arrival(sent, heard)
+        if not got or got[1] < SURE:      # for the log: was nothing sent, nothing heard, or was it too unclear
+            log.warning("Listening for %s: sent peak %d, microphone peak %d, found %s", "+".join(sounding),
+                        max(map(abs, sent), default=0), max(map(abs, heard), default=0), got)
+        return got
 
     async def calibrate(self, plan: dict, port: str, tell=None) -> dict:
         """Listens to each speaker in turn through a microphone. Changes nothing itself: it returns
