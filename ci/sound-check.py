@@ -143,10 +143,19 @@ async def main():
     plan["speakers"] = [dict(s, sub=True) if s["sink"] == "tv" else s for s in plan["speakers"]]
     with_sub = surround.layout(plan["speakers"])
     await box.keep(plan)
+    for _ in range(20):                     # the output is made anew with one more channel: wait until it is there
+        await asyncio.sleep(0.5)
+        mine = surround.own_sink(await box.look())
+        if mine and mine["channels"] == with_sub:
+            break
     await asyncio.sleep(3)
     heard = await listen(names, 3, lambda: box.sound("click", with_sub, ["LFE"]))
     await box.stop_sound()
     got = {f"{n}{'LR'[s]}": heard[(n, s)]["peak"] for n in names for s in (0, 1)}
+    if max(got.values()) == 0:              # for reading: how the subwoofer channel is wired up on this version
+        code, links = await sh("pw-link", "-l")
+        print("SOUND (wiring of the subwoofer channel) " + " ; ".join(l.strip() for l in links.splitlines() if "LFE" in l or "AUX" in l or "UNK" in l)[:900], flush=True)
+        print("SOUND (output) " + str(surround.own_sink(await box.look())), flush=True)
     say("a subwoofer wired to a speaker gets its channel through that speaker", with_sub == ["FL", "FR", "LFE", "RL", "RR"]
         and min(got["tvL"], got["tvR"]) > 3000 and max(v for k, v in got.items() if not k.startswith("tv")) < 300, str(got))
     plan["speakers"] = [{k: v for k, v in s.items() if k != "sub"} for s in plan["speakers"]]
