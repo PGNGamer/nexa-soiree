@@ -1299,3 +1299,196 @@ def test_yuki_is_off_until_a_parent_sets_her_up_and_never_for_kids(tmp_path, mon
     assert core.assistant() is None and core.state()["assistant"]["here"] is False
     go(core.op_yuki_forget({}))
     assert core.state()["assistant"] is None
+
+
+# --- Surround sound from separate speakers -------------------------------------------
+
+from nokaze_tv import surround  # noqa: E402
+
+
+def speaker(sink, role, delay=0):
+    return {"sink": sink, "label": sink, "role": role, "delay_ms": delay, "volume": 1.0}
+
+
+def test_surround_needs_both_front_sides_and_one_speaker_per_place():
+    surround.check([speaker("tv", "front"), speaker("a", "rear_left"), speaker("b", "rear_right")])
+    surround.check([speaker("a", "front_left"), speaker("b", "front_right")])
+    with pytest.raises(surround.Problem):
+        surround.check([speaker("a", "front_left"), speaker("b", "rear")])          # no front right
+    with pytest.raises(surround.Problem):
+        surround.check([speaker("tv", "front"), speaker("a", "front_left")])        # two speakers on the front left
+    with pytest.raises(surround.Problem):
+        surround.check([speaker("tv", "front"), speaker("tv", "rear")])             # one speaker in two places
+
+
+@pytest.mark.parametrize("roles,name", [
+    (["front"], "Stereo"), (["front", "rear"], "4.0"), (["front", "rear_left", "rear_right", "sub"], "4.1"),
+    (["front_left", "front_right", "center", "sub", "rear"], "5.1"),
+])
+def test_surround_names_the_set_of_speakers(roles, name):
+    assert surround.layout_name(surround.layout([speaker(str(n), r) for n, r in enumerate(roles)])) == name
+
+
+def test_surround_stands_down_when_a_front_speaker_is_away_but_not_for_a_rear_one():
+    plan = [speaker("tv", "front"), speaker("a", "rear_left"), speaker("b", "rear_right")]
+    assert surround.ready(plan, {"tv", "a", "b"})
+    assert surround.ready(plan, {"tv"})                 # the rear ones are off: the front carries on
+    assert not surround.ready(plan, {"a", "b"})         # no front: sound must go back to the TV
+    assert not surround.ready([], {"tv"})
+
+
+def test_a_speaker_can_only_wait_so_earlier_makes_the_others_wait():
+    plan = [speaker("tv", "front"), speaker("a", "rear", 80)]
+    later = surround.shift(plan, "a", 20)
+    assert [s["delay_ms"] for s in later] == [0, 100]
+    earlier = surround.shift(plan, "a", -100)            # 20 ms before the TV: the TV waits instead
+    assert [s["delay_ms"] for s in earlier] == [20, 0]
+    assert [s["delay_ms"] for s in surround.shift(plan, "a", 5000)] == [0, surround.MAX_DELAY_MS]
+    assert plan[1]["delay_ms"] == 80                     # the plan given in is left alone
+
+
+def bursts(at_ms, length=5200, level=9000, floor=0, seed=3, tail=0):
+    """One channel of sound, 48 samples a ms: the test bursts starting `at_ms` late, with noise and an echo tail."""
+    import random
+    rng = random.Random(seed)
+    out = [int(rng.uniform(-floor, floor)) for _ in range(length * 48)]
+    for start in surround.PULSES:
+        first = int(start * 48000) + at_ms * 48
+        for i in range(30 * 48 + tail * 48):
+            fade = 1.0 if i < 30 * 48 else 0.35 * (1 - (i - 30 * 48) / (tail * 48))      # the room rings on after a burst
+            if first + i < len(out):
+                out[first + i] += int(level * fade * rng.uniform(-1, 1))
+    return out
+
+
+@pytest.mark.parametrize("late,floor,tail", [(0, 0, 0), (25, 0, 0), (183, 900, 0), (240, 2500, 120), (612, 1500, 60)])
+def test_the_microphone_finds_how_late_a_speaker_is(late, floor, tail):
+    sent = bursts(0)
+    found = surround.arrival(sent, bursts(late, level=5000, floor=floor, seed=8, tail=tail))
+    assert found and abs(found[0] - late) <= 2 and found[1] >= surround.SURE
+
+
+def test_the_microphone_is_not_trusted_when_it_hears_only_the_room():
+    import random
+    rng = random.Random(5)
+    sent = bursts(0)
+    assert surround.arrival(sent, [0] * len(sent)) is None                                       # unplugged or muted
+    found = surround.arrival(sent, [int(rng.uniform(-4000, 4000)) for _ in range(len(sent))])    # a noisy room, speaker silent
+    assert found is None or found[1] < surround.SURE
+    assert surround.arrival([0] * len(sent), sent) is None                                       # nothing was sent: volume at zero
+
+
+def test_delays_from_what_the_microphone_heard():
+    plan = [speaker("tv", "front"), speaker("a", "rear_left"), speaker("b", "rear_right", 30)]
+    new, late = surround.settle(plan, {"tv": 25, "a": 180, "b": 270})      # b was heard with its 30 ms wait in it: 240 by itself
+    assert {s["sink"]: s["delay_ms"] for s in new} == {"tv": 215, "a": 60, "b": 0}     # everyone waits for b, the slowest
+    assert late == 25                                   # the front is 25 ms slow by itself
+    assert surround.lateness({"speakers": new, "late_ms": late}) == 240       # with its wait, sound is 240 ms behind the picture
+    # nothing is claimed about the picture when no front speaker was heard
+    new, late = surround.settle(plan, {"a": 100, "b": 130})                 # b is 100 by itself too: they are already together
+    assert {s["sink"]: s["delay_ms"] for s in new} == {"tv": 0, "a": 0, "b": 0} and late is None
+    assert surround.settle(plan, {}) == ([dict(s) for s in plan], None)
+
+
+def test_until_it_is_set_lateness_goes_by_what_the_front_speaker_says():
+    plan = {"late_ms": None, "speakers": [speaker("bt", "front", 40), speaker("a", "rear", 0)]}
+    assert surround.lateness_now(plan, {"bt": 180, "a": 300}) == 220        # the rear one doesn't carry the voices
+    assert surround.lateness_now(plan, {}) == 40
+    assert surround.lateness_now({**plan, "late_ms": 10}, {"bt": 180}) == 50    # once set, that stands
+
+
+def test_what_speakers_say_about_their_lateness_is_read_from_the_sound_system():
+    dump = json.dumps([
+        {"id": 40, "type": "PipeWire:Interface:Node", "info": {"props": {"node.name": "bluez_output.AA", "media.class": "Audio/Sink"}}},
+        {"id": 41, "type": "PipeWire:Interface:Port", "info": {"props": {"node.id": 40, "port.name": "playback_FL"}, "params": {"Latency": [
+            {"direction": "Input", "minQuantum": 0, "maxQuantum": 1.0, "minRate": 0, "maxRate": 4800, "minNs": 0, "maxNs": 50_000_000},
+            {"direction": "Output", "maxNs": 900_000_000}]}}},
+        {"id": 42, "type": "PipeWire:Interface:Port", "info": {"props": {"node.id": 40, "port.name": "monitor_FL"}, "params": {"Latency": [
+            {"direction": "Input", "maxNs": 700_000_000}]}}},
+    ])
+    assert surround.said_late(dump) == {"bluez_output.AA": 155}              # 50 ms + 100 ms + one step of 5.3 ms
+    assert surround.said_late("not json") == {}
+
+
+def test_only_real_speakers_and_microphones_are_offered():
+    node = lambda n, name, cls, **more: {"id": n, "info": {"props": {"node.name": name, "media.class": cls, **more}}}
+    dump = json.dumps([
+        node(1, surround.SINK, "Audio/Sink"), node(2, surround.INNER, "Audio/Sink"),
+        node(3, "alsa_output.hdmi", "Audio/Sink", **{"node.description": "TV"}),
+        node(4, "bluez_output.AA_BB.1", "Audio/Sink", **{"node.description": "Kitchen speaker", "device.api": "bluez5"}),
+        node(5, "alsa_input.usb", "Audio/Source", **{"node.description": "USB microphone"}), node(6, "soiree_ear", "Audio/Source"),
+        node(7, "soiree_take_1", "Stream/Input/Audio"),
+    ])
+    assert [(s["sink"], s["bluetooth"]) for s in surround.real_sinks(dump)] == [("alsa_output.hdmi", False), ("bluez_output.AA_BB.1", True)]
+    assert [m["label"] for m in surround.microphones(dump)] == ["USB microphone"]
+    assert surround.own_sink(dump)["id"] == 1 and surround.own(dump, surround.INNER)["id"] == 2
+
+
+def test_each_speakers_carrier_takes_its_own_channels_and_its_delay():
+    channels = ["FL", "FR", "RL", "RR"]
+    rear = surround.carrier_config(2, speaker("bluez_output.AA", "rear_left", 85), channels, "effect")
+    assert 'audio.position = [ RL FL FR ]' in rear and '"Delay (s)" = 0.0850' in rear
+    assert 'target.object = "bluez_output.AA" audio.position = [ FL FR ]' in rear
+    assert '"Gain 1" = 0.600 "Gain 2" = -0.400' in rear                     # the fill: mostly its own side of the front
+    plain = surround.carrier_config(2, speaker("bluez_output.AA", "rear_left", 85), channels, "off")
+    assert 'audio.position = [ RL ]' in plain and "inFL" not in plain          # a test sound stays where it is sent
+    front = surround.carrier_config(1, speaker("tv", "front"), channels, "same")
+    assert 'audio.position = [ FL FR ]' in front and "fill" not in front        # the front is never filled from itself
+    for text in (rear, plain, front):
+        assert "node.dont-fallback = true" in text and text.count("{") == text.count("}")
+    assert surround.carrier_config(2, speaker("a", "rear_left"), ["FL", "FR", "RL", "RR"], "effect") != \
+        surround.carrier_config(2, speaker("a", "rear_left", 5), ["FL", "FR", "RL", "RR"], "effect")      # a new delay restarts it
+
+
+def test_bluetooth_speakers_are_told_apart_from_remotes():
+    assert system.is_speaker("Name: JBL Flip 6\n\tIcon: audio-card\n")
+    assert system.is_speaker("Name: Soundbar\n\tUUID: Audio Sink (0000110b-0000-1000-8000-00805f9b34fb)\n")
+    assert not system.is_speaker("Name: Hisense Remote\n\tIcon: input-keyboard\n")
+
+
+def test_surround_is_set_up_by_a_parent_one_speaker_to_a_place(tmp_path, monkeypatch):
+    from nokaze_tv import core as c
+    core, ran = make_core(tmp_path, monkeypatch)
+    kept = []
+
+    async def keep(plan):
+        kept.append(json.loads(json.dumps(plan)))
+
+    async def look():
+        core.surround.present = [{"id": n, "sink": s, "label": s.upper(), "bluetooth": s != "tv"} for n, s in enumerate(("tv", "a", "b"))]
+        return ""
+    monkeypatch.setattr(core.surround, "keep", keep)
+    monkeypatch.setattr(core.surround, "look", look)
+    dad = go(core.op_save_profile({"name": "Dad"}))["id"]
+    core.profile_id = dad
+    assert core.state()["surround"]["on"] is False and core.state()["surround"]["speakers"] == []
+    with pytest.raises(c.Refused):
+        go(core.op_surround_switch({"on": True}))                            # nothing to switch on yet
+    go(core.op_surround_place({"sink": "a", "role": "rear_left"}))
+    with pytest.raises(c.Refused):
+        go(core.op_surround_switch({"on": True}))                            # rear speakers alone: no front
+    go(core.op_surround_place({"sink": "tv", "role": "front"}))
+    go(core.op_surround_place({"sink": "b", "role": "rear_left"}))           # b takes a's place
+    plan = core.store.data["surround"]
+    assert [(s["sink"], s["role"], s["label"]) for s in plan["speakers"]] == [("tv", "front", "TV"), ("b", "rear_left", "B")]
+    go(core.op_surround_place({"sink": "b", "role": "rear"}))                # one speaker moves, it is never in two places
+    assert [(s["sink"], s["role"]) for s in plan["speakers"]] == [("tv", "front"), ("b", "rear")]
+    with pytest.raises(c.Refused):
+        go(core.op_surround_place({"sink": "b", "role": "ceiling"}))
+    go(core.op_surround_shift({"sink": "b", "ms": -30}))                     # earlier than the TV: the TV waits
+    assert [s["delay_ms"] for s in plan["speakers"]] == [30, 0]
+    go(core.op_surround_fill({"mode": "same"}))
+    go(core.op_surround_late({"by": 20}))
+    assert plan["fill"] == "same" and plan["late_ms"] == 20 and core.state()["surround"]["late"] == 50
+    assert kept[-1]["speakers"] == plan["speakers"]                          # every change reaches the sound system
+    go(core.op_surround_place({"sink": "tv", "role": None}))
+    go(core.op_surround_place({"sink": "b", "role": None}))
+    assert plan["speakers"] == [] and plan["on"] is False                    # the last speaker out switches it off
+
+    core.store.data["pin"] = store.hash_secret("1234")
+    kid = core.store.profile(go(core.op_save_profile({"name": "Kid", "kid": True}))["id"])
+    core.profile_id = kid["id"]
+    for op, a in (("surround_place", {"sink": "tv", "role": "front"}), ("surround_switch", {"on": True}), ("surround_measure", {"source": "x"}),
+                  ("pair_speaker", {"mac": "AA:BB:CC:DD:EE:FF"}), ("surround_sound", {"what": "all"})):
+        with pytest.raises(c.Refused):
+            go(getattr(core, "op_" + op)(a))

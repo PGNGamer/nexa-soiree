@@ -132,6 +132,42 @@ can open her page from a **Yuki** button at the top of the home screen.
 
 Tried with a stand-in for her server, not with the real one.
 
+## Surround sound from separate speakers (optional)
+
+Several speakers can play together as one surround set: the TV or a soundbar in front,
+Bluetooth speakers behind you, and so on. It is off until you set it up in
+**Settings > Surround sound**.
+
+- **Speakers:** a picture of the room from above. Go to a place, press OK and choose the
+  speaker that stands there. It plays a sound so you can check. The front needs both
+  sides: one speaker in the middle, or one on each side. Pair Bluetooth speakers on the
+  same page.
+- **Timing with a microphone:** Bluetooth speakers all play late, each by its own amount.
+  Plug a USB microphone or webcam into the box, put it where you sit and press Start. Each
+  speaker plays short bursts of noise, Soirée hears when they arrive, and every speaker is
+  made to wait for the slowest one.
+- **Timing by ear:** without a microphone. You hear a click from the front speaker and from
+  one other, and move that one with left and right until it sounds like a single click.
+- **Loudness of each speaker,** set one by one.
+- **Shows and music in stereo:** most streaming is stereo. "Surround effect" gives the rear
+  speakers the sound that differs between left and right, "Same on every speaker" plays
+  everything everywhere, "Front only" keeps them for real surround sound.
+- **Sound behind the picture:** waiting for the slowest speaker makes all sound late, often
+  by a fifth of a second with Bluetooth. Soirée tells players how late, so they can hold
+  the picture back. The microphone sets this; you can change it by hand.
+- If a front speaker is switched off, sound goes back to the TV until it returns. If a
+  rear one is off, the rest carry on.
+
+How it works is described at the top of `nokaze_tv/surround.py`. `ci/sound-check.sh` tries
+all of it against a real sound system with stand-in speakers, a stand-in microphone and a
+stand-in room; the "Check surround sound" workflow runs that on Fedora 45 and Debian 13.
+
+**What that check can't show:** it has no real Bluetooth speaker and no real room. Pairing a
+speaker, how well the microphone hears over echo and noise, and whether each app really
+holds its picture back have not been tried on real hardware. Telling players how late the
+sound is works on the PC build's sound system (PipeWire 1.6) and not on the Raspberry Pi
+build's older one (1.4). One Bluetooth radio carries two or three speakers well, not more.
+
 ## Raspberry Pi 5
 
 There is a second build for a Raspberry Pi 5. It is Raspberry Pi OS Lite with the same

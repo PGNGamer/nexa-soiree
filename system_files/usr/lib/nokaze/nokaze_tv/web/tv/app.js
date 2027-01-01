@@ -426,8 +426,8 @@ function yukiPage() {
 /* Surround sound: separate speakers, such as Bluetooth ones, each with a place in the room. Off until a parent sets it up. */
 const PLACES = [      // where each place sits in the picture of the room, in percent from the left and the top
   ['front_left', 'Front left', 13, 15], ['front', 'TV or soundbar', 50, 15], ['front_right', 'Front right', 87, 15],
-  ['sub', 'Subwoofer', 13, 43], ['center', 'Centre', 50, 37],
-  ['rear_left', 'Rear left', 13, 87], ['rear', 'Behind you', 50, 91], ['rear_right', 'Rear right', 87, 87],
+  ['sub', 'Subwoofer', 13, 42], ['center', 'Centre', 50, 35],
+  ['rear_left', 'Rear left', 13, 79], ['rear', 'Behind you', 50, 82], ['rear_right', 'Rear right', 87, 79],
 ];
 const ms = n => `${n} ms`;
 const stopSound = () => quiet(ask('surround_sound', {what: 'stop'}));
@@ -442,7 +442,7 @@ function surroundPage() {
     return [
       {label: 'Surround sound', value: u.on ? 'On' : 'Off', note: u.on && !u.playing ? 'A front speaker is switched off or out of reach, so sound stays on the TV until it is back.' : 'Off sends sound to the TV alone again. The speakers keep their places.', always: u.on && !u.playing,
         act: () => go('surround_switch', {on: !u.on})},
-      {label: 'Speakers', value: `${n}, ${u.shape === 'Stereo' ? 'stereo' : u.shape}`, act: () => push(new Room())},
+      {label: 'Speakers', value: `${n} ${n === 1 ? 'speaker' : 'speakers'}, ${u.shape === 'Stereo' ? 'stereo' : u.shape}`, act: () => push(new Room())},
       {label: 'Timing with a microphone', gap: true, off: !ready, note: 'Each speaker plays short bursts of noise and a plugged-in microphone listens. Sets every delay by itself.', act: () => push(micPage())},
       {label: 'Timing by ear', off: !ready, note: 'You hear a click from two speakers and move one until it sounds like a single click.', act: () => push(new Tune('timing'))},
       {label: 'Loudness of each speaker', off: !ready, act: () => push(new Tune('level'))},
@@ -536,6 +536,10 @@ class Tune {
     return this.kind === 'late' ? [null] : this.kind === 'timing' ? here.filter(s => s.sink !== this.ref()?.sink) : here;
   }
   now() { return this.list()[this.n]; }
+  first(s, ref) {       // where this speaker stood against the front one when its turn began
+    this.was ??= {};
+    return this.was[s.sink] ??= s.delay_ms - (ref?.delay_ms || 0);
+  }
   play() {
     const s = this.now();
     if (s) quiet(go('surround_sound', this.kind === 'timing' ? {what: 'timing', sink: s.sink, against: this.ref()?.sink} : {what: 'level', sink: s.sink}));
@@ -552,11 +556,11 @@ class Tune {
     if (this.kind === 'level') return el('section', {class: 'center tune'}, el('h1', {}, s.label), el('p', {class: 'lead'}, `${step ? step + '. ' : ''}${s.place}. It plays a rushing sound. Set each speaker so they all sound equally loud from where you sit.`),
       el('p', {class: 'big'}, `${Math.round(s.volume * 100)}%`), el('div', {class: 'meter wide'}, el('b', {style: {width: `${s.volume * 100}%`}})),
       el('p', {class: 'lead keys'}, `Left is quieter, right is louder. OK ${this.n + 1 < list.length ? 'for the next speaker' : 'when done'}.`));
-    const gap = s.delay_ms - (ref?.delay_ms || 0);
+    const gap = s.delay_ms - (ref?.delay_ms || 0) - this.first(s, ref);       // how far it has been moved on this screen
     return el('section', {class: 'center tune'}, el('h1', {}, s.label),
       el('p', {class: 'lead'}, `${step ? step + '. ' : ''}You hear a click from ${ref.label} and from this speaker. While you hear two clicks, move this one. It is right when they sound like one.`),
-      el('p', {class: 'big'}, gap === 0 ? 'Together' : `${ms(Math.abs(gap))} ${gap > 0 ? 'later' : 'earlier'}`),
-      el('div', {class: 'line'}, el('i', {class: 'ref'}), el('i', {class: 'me', style: {left: `${50 + Math.max(-46, Math.min(46, gap / 8))}%`}}), el('span', {class: 'a'}, 'Earlier'), el('span', {class: 'b'}, 'Later')),
+      el('p', {class: 'big'}, gap === 0 ? 'Not moved' : `${ms(Math.abs(gap))} ${gap > 0 ? 'later' : 'earlier'}`),
+      el('div', {class: 'line'}, el('i', {class: 'ref'}), el('i', {class: 'me', style: {left: `${50 + Math.max(-46, Math.min(46, gap / 2))}%`}}), el('span', {class: 'a'}, 'Earlier'), el('span', {class: 'b'}, 'Later')),
       el('p', {class: 'lead small'}, u.speakers.map(x => `${x.label} waits ${ms(x.delay_ms)}`).join(', ')),
       el('p', {class: 'lead keys'}, `Left is earlier, right is later. Up and down take big steps. OK ${this.n + 1 < list.length ? 'for the next speaker' : 'when done'}.`));
   }
@@ -594,9 +598,9 @@ function micPage() {
     return [
       {label: result ? 'Listen again' : 'Start', note: result ? 'A second time shows what is left over. A few ms is as close as it gets.' : 'Takes about six seconds for each speaker.', always: true, act: run},
       {label: 'Microphone', value: mic.label, off: mics.length < 2, act: () => choose('Microphone', mics.map(m => [m.source, m.label]), mic.source, v => { mic = mics.find(m => m.source === v); })},
-      ...(result ? result.speakers.map((s, n) => ({label: s.label, gap: n === 0, off: true, value: !s.heard ? 'Not heard' : s.delay_ms ? `Waits ${ms(s.delay_ms)}` : 'Slowest, no wait',
+      ...(result ? result.speakers.map((s, n) => ({label: s.label, gap: n === 0, value: !s.heard ? 'Not heard' : s.delay_ms ? `Waits ${ms(s.delay_ms)}` : 'Slowest, no wait',
         note: !s.heard ? 'Turn the volume up or move the microphone, then listen again.' : s.changed_ms ? `Changed by ${ms(Math.abs(s.changed_ms))}.` : 'Already right.', always: true})) : []),
-      result && {label: 'Sound behind the picture', value: ms(result.late), off: true},
+      result && {label: 'Sound behind the picture', value: ms(result.late)},
     ];
   }, 'Put the microphone where you sit, and set the volume to where you usually listen. Any USB microphone or webcam works.');
 }
