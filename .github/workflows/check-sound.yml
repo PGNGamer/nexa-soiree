@@ -17,10 +17,10 @@ jobs:
         include:
           - name: PC (Fedora 45)
             image: quay.io/fedora/fedora:45
-            setup: dnf -y install --setopt=install_weak_deps=False pipewire pipewire-utils pipewire-pulseaudio wireplumber pulseaudio-utils python3 dbus-daemon procps-ng
+            setup: dnf -y install --setopt=install_weak_deps=False pipewire pipewire-utils pipewire-pulseaudio wireplumber pulseaudio-utils python3 python3-aiohttp dbus-daemon procps-ng
           - name: Raspberry Pi (Debian 13)
             image: debian:trixie
-            setup: apt-get update -q && apt-get install -yq --no-install-recommends pipewire pipewire-bin pipewire-pulse wireplumber pulseaudio-utils python3 dbus-daemon dbus-user-session procps
+            setup: apt-get update -q && apt-get install -yq --no-install-recommends pipewire pipewire-bin pipewire-pulse wireplumber pulseaudio-utils python3 python3-aiohttp dbus-daemon dbus-user-session procps
     name: ${{ matrix.name }}
     runs-on: ubuntu-26.04
     container: ${{ matrix.image }}
