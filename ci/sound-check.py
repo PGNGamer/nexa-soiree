@@ -123,6 +123,22 @@ async def main():
     say("a channel reaches only its own speaker", heard[("rear_l", 0)]["peak"] > 3000 and max(heard[(n, s)]["peak"] for n in ("tv", "rear_r") for s in (0, 1)) < 300,
         str({n: heard[(n, 0)]["peak"] for n in names}))
 
+    # A stereo pair plays left on its left speaker, or on its right one when the two stand the other way round.
+    heard = await listen(names, 3, lambda: box.sound("click", channels, ["FL"]))
+    await box.stop_sound()
+    straight = (heard[("tv", 0)]["peak"], heard[("tv", 1)]["peak"])
+    plan["speakers"] = [dict(s, swap=True) if s["sink"] == "tv" else s for s in plan["speakers"]]
+    await box.keep(plan)
+    await asyncio.sleep(2)
+    heard = await listen(names, 3, lambda: box.sound("click", channels, ["FL"]))
+    await box.stop_sound()
+    swapped = (heard[("tv", 0)]["peak"], heard[("tv", 1)]["peak"])
+    say("a stereo pair keeps left and right apart, and can be swapped", straight[0] > 3000 and straight[1] < 300 and swapped[1] > 3000 and swapped[0] < 300,
+        f"left sound on its (left, right) speaker: {straight}, swapped: {swapped}")
+    plan["speakers"] = [{k: v for k, v in s.items() if k != "swap"} for s in plan["speakers"]]
+    await box.keep(plan)
+    await asyncio.sleep(2)
+
     # Ordinary stereo sound, here on the left only: the fill carries it to the rear speakers.
     stereo = surround.click_track(WORK / "stereo.wav", 2, [0], seconds=4)
 

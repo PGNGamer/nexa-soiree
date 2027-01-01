@@ -469,15 +469,27 @@ function pairSpeakerPage() {
 }
 
 /* The room from above. Each place takes one speaker. */
+const SIDES = {front_left: ['front', 'left', 'front_right'], front_right: ['front', 'right', 'front_left'],
+  rear_left: ['rear', 'left', 'rear_right'], rear_right: ['rear', 'right', 'rear_left']};    // place: [what a pair there is saved as, its side, the other place]
+const placeName = id => PLACES.find(p => p[0] === id)?.[1];
+
 class Room {
   constructor() { this.i = 1; this.outs = []; this.load(); }
   async load() { try { this.outs = await ask('surround_outputs'); } catch (e) { toast(e.message); } draw(); }
-  gone() { clearTimeout(this.timer); stopSound(); }
-  at(id) { return st.surround.speakers.find(s => s.role === id); }
+  gone() { stopSound(); }
+  /* The speaker at a place. A stereo pair is one speaker that stands at two places: the left and the right. */
+  at(id) {
+    const all = st.surround.speakers;
+    return all.find(s => s.role === id && !s.pair) || (SIDES[id] && all.find(s => s.pair && s.role === SIDES[id][0]));
+  }
+  where(sink) {
+    const s = st.surround.speakers.find(x => x.sink === sink);
+    return !s ? '' : s.pair ? `${s.role === 'front' ? 'Front' : 'Rear'}, left and right` : placeName(s.role);
+  }
   draw() {
-    const u = st.surround, fronts = ['front', 'front_left', 'front_right'].filter(id => this.at(id));
-    const need = !u.speakers.length ? 'Start with the front: the TV or a soundbar in the middle, or one speaker on each side.'
-      : !(fronts.includes('front') || fronts.length === 2) ? 'The front needs both sides: one speaker in the middle, or one on each side.'
+    const u = st.surround, has = r => u.speakers.some(s => s.role === r);
+    const need = !u.speakers.length ? 'Start with the front: a TV or soundbar in the middle, or a speaker on each side. A stereo pair counts as one speaker for both sides.'
+      : !(has('front') || (has('front_left') && has('front_right'))) ? 'The front needs both sides: a TV or soundbar in the middle, a stereo pair, or one speaker on each side.'
       : `${u.shape === 'Stereo' ? 'Stereo' : u.shape + ' surround'} with ${u.speakers.length} ${u.speakers.length === 1 ? 'speaker' : 'speakers'}.`;
     return el('section', {class: 'center room'},
       el('div', {class: 'say'}, el('h1', {}, 'Where the speakers are'),
@@ -486,9 +498,9 @@ class Room {
         el('p', {class: 'lead keys'}, 'Back when you are done')),
       el('div', {class: 'plan'}, el('div', {class: 'tv'}, 'TV'), el('div', {class: 'sofa'}, 'You'),
         PLACES.map(([id, name, x, y], n) => {
-          const s = this.at(id);
+          const s = this.at(id), side = s?.pair ? `, ${SIDES[id][1]} one` : '';
           return el('div', {class: 'spot' + (n === this.i ? ' on' : '') + (s ? ' set' : '') + (s && !s.here ? ' away' : ''), style: {left: x + '%', top: y + '%'},
-            onclick: () => { this.i = n; this.pick(); }}, el('i'), el('b', {}, name), el('span', {}, s ? s.label + (s.here ? '' : ' (off)') : 'Empty'));
+            onclick: () => { this.i = n; this.pick(); }}, el('i'), el('b', {}, name), el('span', {}, s ? s.label + side + (s.here ? '' : ' (off)') : 'Empty'));
         })));
   }
   key(k) {
@@ -503,37 +515,48 @@ class Room {
     if (best >= 0) this.i = best;
     draw();
   }
-  hear(sink, label) {
-    clearTimeout(this.timer);
-    quiet(go('surround_sound', {what: 'find', sink}));
-    toast(`${label} is playing now.`);
-    this.timer = setTimeout(stopSound, 5000);
+  /* The sound test of one speaker: it plays, and its own loudness can be set. */
+  hear(sink, label, side) { setTimeout(() => push(new Tune('one', {sink, label, side})), 0); }
+  put(o, id) {
+    const done = side => { pop(); this.hear(o.sink, o.label, side); };
+    if (!SIDES[id]) return quiet(go('surround_place', {sink: o.sink, role: id}).then(() => done()));
+    const [both, side, other] = SIDES[id];
+    choose(o.label, [
+      ['one', 'One speaker', 'A single speaker that stands here.'],
+      ['pair', 'A stereo pair', `Two speakers that connect as one, like bookshelf speakers. Its ${side} one stands here, the other at ${placeName(other)}.`],
+    ], null, async v => { await go('surround_place', v === 'pair' ? {sink: o.sink, role: both, pair: true} : {sink: o.sink, role: id}); done(v === 'pair' ? side : undefined); },
+    'A pair plays left and right by itself, so it takes both places.');
   }
   pick() {
     const [id, name] = PLACES[this.i];
     quiet(this.load());
     push(new List(name, () => {
-      const s = this.at(id), place = r => PLACES.find(p => p[0] === r)?.[1];
+      const s = this.at(id), side = s?.pair ? SIDES[id][1] : undefined;
       return [
-        s && {label: 'Play a sound here', value: s.label, act: () => this.hear(s.sink, s.label)},
-        s && {label: 'Take the speaker out', act: async () => { await go('surround_place', {sink: s.sink, role: null}); pop(); }},
-        ...this.outs.filter(o => !s || o.sink !== s.sink).map((o, n) => ({label: o.label, gap: !!s && n === 0, value: this.at(o.role)?.sink === o.sink ? place(o.role) : o.bluetooth ? 'Bluetooth' : '',
-          act: async () => { await go('surround_place', {sink: o.sink, role: id}); pop(); this.hear(o.sink, o.label); }})),
+        s && {label: 'Sound test and loudness', value: `${s.label}, ${Math.round(s.volume * 100)}%`, act: () => this.hear(s.sink, s.label, side)},
+        s && s.pair && {label: 'Swap left and right', note: 'If the sound came from the other speaker of the pair.', act: async () => { await go('surround_swap', {sink: s.sink}); this.hear(s.sink, s.label, side); }},
+        s && {label: s.pair ? 'Take the pair out' : 'Take the speaker out', act: async () => { await go('surround_place', {sink: s.sink, role: null}); pop(); }},
+        ...this.outs.filter(o => !s || o.sink !== s.sink).map((o, n) => ({label: o.label, gap: !!s && n === 0, value: this.where(o.sink) || (o.bluetooth ? 'Bluetooth' : ''),
+          act: () => this.put(o, id)})),
         !this.outs.length && {label: 'No speakers found', off: true},
         {label: 'Pair a Bluetooth speaker', gap: true, act: () => push(pairSpeakerPage())},
       ];
-    }, id === 'front' ? 'One speaker that plays both left and right: the TV’s own speakers, a soundbar or a stereo speaker.'
-      : id === 'rear' ? 'One speaker behind you that plays both rear sides.' : 'Choose the speaker that stands here. It plays a sound so you can check.'));
+    }, id === 'front' ? 'One speaker in the middle that plays both left and right: the TV’s own speakers or a soundbar. For a stereo pair, go to Front left or Front right instead.'
+      : id === 'rear' ? 'One speaker behind you that plays both rear sides.'
+      : SIDES[id] ? 'Choose the speaker that stands here. A stereo pair counts as one speaker for both sides. It then plays a sound, and you can set how loud it is.'
+      : 'Choose the speaker that stands here. It then plays a sound, and you can set how loud it is.'));
   }
 }
 
-/* Setting one thing speaker by speaker with left and right: the timing by ear, the loudness, or how far sound is behind the picture. */
+/* Setting things speaker by speaker while a test sound plays: one speaker's sound test ('one'), the timing by ear,
+   the loudness of each, or how far sound is behind the picture. Every test with a sound can set that speaker's own loudness. */
 class Tune {
-  constructor(kind) { this.kind = kind; this.n = 0; this.play(); }
+  constructor(kind, only) { this.kind = kind; this.only = only; this.n = 0; this.play(); }
   ref() { return st.surround.speakers.find(s => s.here && ['front', 'front_left'].includes(s.role)); }
   list() {
-    const here = st.surround.speakers.filter(s => s.here);
-    return this.kind === 'late' ? [null] : this.kind === 'timing' ? here.filter(s => s.sink !== this.ref()?.sink) : here;
+    const all = st.surround.speakers, here = all.filter(s => s.here);
+    return this.kind === 'late' ? [null] : this.kind === 'one' ? all.filter(s => s.sink === this.only.sink)
+      : this.kind === 'timing' ? here.filter(s => s.sink !== this.ref()?.sink) : here;
   }
   now() { return this.list()[this.n]; }
   first(s, ref) {       // where this speaker stood against the front one when its turn began
@@ -542,44 +565,55 @@ class Tune {
   }
   play() {
     const s = this.now();
-    if (s) quiet(go('surround_sound', this.kind === 'timing' ? {what: 'timing', sink: s.sink, against: this.ref()?.sink} : {what: 'level', sink: s.sink}));
+    if (s) quiet(go('surround_sound', this.kind === 'one' ? {what: 'find', sink: s.sink, side: this.only.side}
+      : this.kind === 'timing' ? {what: 'timing', sink: s.sink, against: this.ref()?.sink} : {what: 'level', sink: s.sink}));
   }
   gone() { stopSound(); }
   draw() {
     const u = st.surround, s = this.now(), list = this.list(), ref = this.ref();
     const step = list.length > 1 ? `Speaker ${this.n + 1} of ${list.length}` : '';
+    const next = `OK ${this.n + 1 < list.length ? 'for the next speaker' : 'when done'}.`;
+    const loud = () => [el('p', {class: 'big'}, `${Math.round(s.volume * 100)}%`), el('div', {class: 'meter wide'}, el('b', {style: {width: `${s.volume * 100}%`}}))];
     if (this.kind === 'late') return el('section', {class: 'center tune'}, el('h1', {}, 'Sound behind the picture'),
       el('p', {class: 'lead'}, 'Players that ask are told the sound is this late, and hold the picture back to match. Raise it if lips move before you hear the words, lower it if the words come first. A microphone sets this by itself.'),
       el('p', {class: 'big'}, ms(u.late)), el('p', {class: 'lead keys'}, 'Left and right change it. Back when it fits.'));
     if (!s) return el('section', {class: 'center tune'}, el('h1', {}, this.kind === 'timing' ? 'Timing by ear' : 'Loudness of each speaker'),
       el('p', {class: 'lead'}, this.kind === 'timing' ? 'This needs a front speaker and at least one more, switched on.' : 'No speaker is switched on.'), el('p', {class: 'lead keys'}, 'Back'));
+    if (this.kind === 'one') {
+      const side = this.only.side;
+      return el('section', {class: 'center tune'}, el('h1', {}, s.label + (side ? `, ${side} one` : '')),
+        el('p', {class: 'lead'}, (side ? `Only the ${side} speaker of the pair is playing now. If the sound comes from the other one, go back and choose Swap left and right.` : 'It is playing a sound now, so you can check it is the one that stands here.')
+          + ' Set how loud this speaker is.'),
+        ...loud(), el('p', {class: 'lead keys'}, 'Left is quieter, right is louder. OK when done.'));
+    }
     if (this.kind === 'level') return el('section', {class: 'center tune'}, el('h1', {}, s.label), el('p', {class: 'lead'}, `${step ? step + '. ' : ''}${s.place}. It plays a rushing sound. Set each speaker so they all sound equally loud from where you sit.`),
-      el('p', {class: 'big'}, `${Math.round(s.volume * 100)}%`), el('div', {class: 'meter wide'}, el('b', {style: {width: `${s.volume * 100}%`}})),
-      el('p', {class: 'lead keys'}, `Left is quieter, right is louder. OK ${this.n + 1 < list.length ? 'for the next speaker' : 'when done'}.`));
+      ...loud(), el('p', {class: 'lead keys'}, `Left is quieter, right is louder. ${next}`));
     const gap = s.delay_ms - (ref?.delay_ms || 0) - this.first(s, ref);       // how far it has been moved on this screen
     return el('section', {class: 'center tune'}, el('h1', {}, s.label),
       el('p', {class: 'lead'}, `${step ? step + '. ' : ''}You hear a click from ${ref.label} and from this speaker. While you hear two clicks, move this one. It is right when they sound like one.`),
       el('p', {class: 'big'}, gap === 0 ? 'Not moved' : `${ms(Math.abs(gap))} ${gap > 0 ? 'later' : 'earlier'}`),
       el('div', {class: 'line'}, el('i', {class: 'ref'}), el('i', {class: 'me', style: {left: `${50 + Math.max(-46, Math.min(46, gap / 2))}%`}}), el('span', {class: 'a'}, 'Earlier'), el('span', {class: 'b'}, 'Later')),
-      el('p', {class: 'lead small'}, u.speakers.map(x => `${x.label} waits ${ms(x.delay_ms)}`).join(', ')),
-      el('p', {class: 'lead keys'}, `Left is earlier, right is later. Up and down take big steps. OK ${this.n + 1 < list.length ? 'for the next speaker' : 'when done'}.`));
+      el('p', {class: 'lead small'}, `This speaker's loudness: ${Math.round(s.volume * 100)}%. ` + u.speakers.map(x => `${x.label} waits ${ms(x.delay_ms)}`).join(', ') + '.'),
+      el('p', {class: 'lead keys'}, `Left is earlier, right is later. Up and down make this speaker louder or quieter. ${next}`));
   }
-  async change(by) {
+  async change(by, loudness) {
     if (this.busy) return;
-    const s = this.now(), u = st.surround;
+    const s = this.now();
     this.busy = true;
     try {
       if (this.kind === 'late') await go('surround_late', {by: by * 10});
-      else if (this.kind === 'level') await go('surround_volume', {sink: s.sink, volume: s.volume + by * 0.05});
+      else if (loudness) await go('surround_volume', {sink: s.sink, volume: s.volume + by * 0.05});
       else await go('surround_shift', {sink: s.sink, ms: by * 5});
     } catch (e) { /* the reason is on screen */ } finally { this.busy = false; draw(); }
   }
   key(k) {
+    const sets = this.kind === 'one' || this.kind === 'level';      // on these, left and right are the loudness
     if (k === 'back') return pop();
-    if (k === 'left' || k === 'right') return this.change(k === 'left' ? -1 : 1);
-    if ((k === 'up' || k === 'down') && this.kind !== 'level') return this.change(k === 'down' ? -5 : 5);
+    if (k === 'left' || k === 'right') return this.change(k === 'left' ? -1 : 1, sets);
+    if ((k === 'up' || k === 'down') && this.kind === 'timing' && this.now()) return this.change(k === 'down' ? -1 : 1, true);
+    if ((k === 'up' || k === 'down') && this.kind === 'late') return this.change(k === 'down' ? -5 : 5);
     if (k === 'ok') {
-      if (this.n + 1 >= this.list().length) { pop(); return this.kind === 'late' || toast(this.kind === 'timing' ? 'The timing is saved.' : 'The loudness is saved.'); }
+      if (this.n + 1 >= this.list().length) { pop(); return ['late', 'one'].includes(this.kind) || toast(this.kind === 'timing' ? 'The timing is saved.' : 'The loudness is saved.'); }
       this.n++; this.play(); draw();
     }
   }

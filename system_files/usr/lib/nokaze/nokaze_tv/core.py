@@ -1009,12 +1009,24 @@ class Core:
             label = next((s["label"] for s in self.surround.present if s["sink"] == sink), (old or {}).get("label") or sink)
             clash = set(surround.ROLES[role]["take"])
             rest = [s for s in rest if not clash & set(surround.ROLES[s["role"]]["take"])]     # the new one takes the place over
+            two = len(surround.ROLES[role]["take"]) == 2
+            # pair: a stereo set of two speakers that connects as one, so it stands at the left and the right, not in the middle
             new = rest + [{"sink": sink, "label": label, "role": role, "delay_ms": (old or {}).get("delay_ms", 0),
-                           "volume": (old or {}).get("volume", 1.0)}]
+                           "volume": (old or {}).get("volume", 1.0), "pair": two and bool(a.get("pair")),
+                           "swap": two and bool((old or {}).get("swap"))}]
         plan["speakers"] = surround.shift(new, "", 0)
         if not new:
             plan["on"] = False
         await self.surround_changed()
+
+    async def op_surround_swap(self, a):
+        """Swaps the left and right of a speaker that plays both sides, for a pair set up the other way round."""
+        self.need_admin()
+        for s in self.surround_plan()["speakers"]:
+            if s["sink"] == a.get("sink") and len(surround.ROLES[s["role"]]["take"]) == 2:
+                s["swap"] = not s.get("swap")
+                return await self.surround_changed()
+        raise Refused("That speaker plays one side only.")
 
     async def op_surround_switch(self, a):
         self.need_admin()
@@ -1039,8 +1051,10 @@ class Core:
         if what == "stop":
             await self.surround.stop_sound()
             return await self.surround.keep(plan)
-        if what == "find":
-            return await self.surround.sound("chime", ["FL", "FR"], ["FL", "FR"], target=str(sink))
+        if what == "find":       # straight to the speaker. With a side, only that speaker of a stereo pair plays.
+            swap = any(s["sink"] == sink and s.get("swap") for s in plan["speakers"])
+            side = {"left": ["FR" if swap else "FL"], "right": ["FL" if swap else "FR"]}.get(a.get("side"), ["FL", "FR"])
+            return await self.surround.sound("chime", ["FL", "FR"], side, target=str(sink))
         if not self.surround.active:
             raise Refused("Switch surround sound on first.")
         channels = surround.layout(plan["speakers"])
@@ -1062,11 +1076,14 @@ class Core:
         await self.surround_changed()
 
     async def op_surround_volume(self, a):
+        """How loud one speaker is against the others. Works while a test sound plays, and before surround is switched on."""
         self.need_admin()
         for s in self.surround_plan()["speakers"]:
             if s["sink"] == a["sink"]:
                 s["volume"] = round(max(0.1, min(1.0, float(a["volume"]))), 2)
-        await self.surround_changed()
+                self.store.save()
+                return await self.surround.set_volume(s["sink"], s["volume"])
+        raise Refused("That speaker isn't part of the set.")
 
     async def op_surround_late(self, a):
         """Moves how late the sound is said to be against the picture. Players that ask are told, and hold the picture back."""

@@ -1436,6 +1436,12 @@ def test_each_speakers_carrier_takes_its_own_channels_and_its_delay():
     assert 'audio.position = [ FL FR ]' in front and "fill" not in front        # the front is never filled from itself
     for text in (rear, plain, front):
         assert "node.dont-fallback = true" in text and text.count("{") == text.count("}")
+    # a stereo pair: left to its left speaker, right to its right one, or the other way round when they stand swapped
+    assert '{ output = "sumFL:Out" input = "outL:In" }' in front and '{ output = "sumFR:Out" input = "outR:In" }' in front
+    swapped = surround.carrier_config(1, {**speaker("tv", "front"), "swap": True}, channels, "same")
+    assert '{ output = "sumFR:Out" input = "outL:In" }' in swapped and '{ output = "sumFL:Out" input = "outR:In" }' in swapped
+    one = surround.carrier_config(2, {**speaker("a", "rear_left"), "swap": True}, channels, "off")
+    assert '{ output = "sumRL:Out" input = "outL:In" }' in one and '{ output = "sumRL:Out" input = "outR:In" }' in one
     assert surround.carrier_config(2, speaker("a", "rear_left"), ["FL", "FR", "RL", "RR"], "effect") != \
         surround.carrier_config(2, speaker("a", "rear_left", 5), ["FL", "FR", "RL", "RR"], "effect")      # a new delay restarts it
 
@@ -1477,6 +1483,16 @@ def test_surround_is_set_up_by_a_parent_one_speaker_to_a_place(tmp_path, monkeyp
         go(core.op_surround_place({"sink": "b", "role": "ceiling"}))
     go(core.op_surround_shift({"sink": "b", "ms": -30}))                     # earlier than the TV: the TV waits
     assert [s["delay_ms"] for s in plan["speakers"]] == [30, 0]
+    loud = []
+
+    async def set_volume(sink, volume):
+        loud.append((sink, volume))
+    monkeypatch.setattr(core.surround, "set_volume", set_volume)
+    go(core.op_surround_volume({"sink": "b", "volume": 0.62}))             # one speaker's own loudness, applied at once
+    go(core.op_surround_volume({"sink": "b", "volume": 0.01}))             # never silent
+    assert loud == [("b", 0.62), ("b", 0.1)] and plan["speakers"][1]["volume"] == 0.1
+    with pytest.raises(c.Refused):
+        go(core.op_surround_volume({"sink": "nobody", "volume": 0.5}))
     go(core.op_surround_fill({"mode": "same"}))
     go(core.op_surround_late({"by": 20}))
     assert plan["fill"] == "same" and plan["late_ms"] == 20 and core.state()["surround"]["late"] == 50
@@ -1485,6 +1501,29 @@ def test_surround_is_set_up_by_a_parent_one_speaker_to_a_place(tmp_path, monkeyp
     go(core.op_surround_place({"sink": "b", "role": None}))
     assert plan["speakers"] == [] and plan["on"] is False                    # the last speaker out switches it off
 
+    # A stereo pair, two speakers that connect as one: it is the whole front by itself, standing left and right.
+    go(core.op_surround_place({"sink": "a", "role": "front", "pair": True}))
+    assert [(s["sink"], s["role"], s["pair"], s["swap"]) for s in plan["speakers"]] == [("a", "front", True, False)]
+    core.surround.active = True                                              # as the sound system would report once it plays
+    go(core.op_surround_switch({"on": True}))                                # a pair alone is a full front
+    go(core.op_surround_swap({"sink": "a"}))
+    assert plan["speakers"][0]["swap"] is True
+    sounds = []
+
+    async def sound(kind, channels, sounding, target=None):
+        sounds.append((sounding, target))
+    monkeypatch.setattr(core.surround, "sound", sound)
+    go(core.op_surround_sound({"what": "find", "sink": "a", "side": "left"}))
+    go(core.op_surround_sound({"what": "find", "sink": "a"}))
+    assert sounds == [(["FR"], "a"), (["FL", "FR"], "a")]                    # swapped: its left speaker is the one wired as right
+    go(core.op_surround_place({"sink": "b", "role": "front_left"}))          # a single speaker on the front left replaces the pair
+    assert [(s["sink"], s["role"], s["pair"]) for s in plan["speakers"]] == [("b", "front_left", False)]
+    go(core.op_surround_place({"sink": "b", "role": "rear_left", "pair": True}))
+    assert plan["speakers"][0]["pair"] is False                              # one side only: never a pair
+    with pytest.raises(c.Refused):
+        go(core.op_surround_swap({"sink": "b"}))
+    go(core.op_surround_place({"sink": "b", "role": None}))
+
     core.store.data["pin"] = store.hash_secret("1234")
     kid = core.store.profile(go(core.op_save_profile({"name": "Kid", "kid": True}))["id"])
     core.profile_id = kid["id"]
@@ -1492,3 +1531,26 @@ def test_surround_is_set_up_by_a_parent_one_speaker_to_a_place(tmp_path, monkeyp
                   ("pair_speaker", {"mac": "AA:BB:CC:DD:EE:FF"}), ("surround_sound", {"what": "all"})):
         with pytest.raises(c.Refused):
             go(getattr(core, "op_" + op)(a))
+
+
+def test_the_sound_systems_state_is_read_even_when_it_changed_halfway():
+    node = lambda n, name: {"id": n, "type": "PipeWire:Interface:Node", "info": {"props": {"node.name": name, "media.class": "Audio/Sink"}}}
+    first, second = [node(3, "tv"), node(4, "old"), node(5, "bluez_output.A")], [{"id": 4, "info": None}, node(6, "bluez_output.B")]
+    dump = json.dumps(first) + "\n" + json.dumps(second) + "\n"
+    assert {s["sink"] for s in surround.real_sinks(dump)} == {"bluez_output.A", "bluez_output.B", "tv"}        # "old" went away, B came
+    assert {s["sink"] for s in surround.real_sinks(json.dumps(first))} == {"bluez_output.A", "old", "tv"}
+    assert surround.things("") is None and surround.things("[{") is None and surround.things("[]") == []
+    assert [o["id"] for o in surround.things(json.dumps(first) + "\n[{")] == [3, 4, 5]          # a cut-off second list: the first still counts
+
+
+def test_surround_is_not_taken_down_by_one_unreadable_look(tmp_path):
+    calls = []
+
+    async def run(*command, timeout=None):
+        calls.append(command)
+        return (0, "[{ cut off") if command[0] == "pw-dump" else (0, "")
+    box = surround.Surround(run, tmp_path)
+    box.active, box.present = True, [{"id": 3, "sink": "tv", "label": "TV", "bluetooth": False}]
+    go(box.keep({"on": True, "speakers": [speaker("tv", "front")]}))
+    assert box.active and box.present and {c[0] for c in calls} == {"pw-dump"}      # it looked three times and touched nothing
+    assert len(calls) == 3

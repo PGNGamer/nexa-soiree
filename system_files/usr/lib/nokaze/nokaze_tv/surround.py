@@ -187,8 +187,9 @@ def carrier_config(number: int, speaker: dict, channels: list[str], mode: str) -
             parts += [("inFL:Out", how["middle"]), ("inFR:Out", how["middle"])]
         mix("sum" + c, *parts)
     seconds = max(0, min(MAX_DELAY_MS, int(speaker.get("delay_ms", 0)))) / 1000
-    late("outL", f"sum{take[0]}:Out", seconds)          # a speaker with one channel plays it on both of its sides
-    late("outR", f"sum{take[-1]}:Out", seconds)
+    sides = take[::-1] if speaker.get("swap") else take       # a stereo pair whose two speakers stand the other way round
+    late("outL", f"sum{sides[0]}:Out", seconds)         # a speaker with one channel plays it on both of its sides
+    late("outR", f"sum{sides[-1]}:Out", seconds)
     return HEAD + """    { name = libpipewire-module-filter-chain
       args = {
         node.description = "Surround speaker %d"
@@ -235,11 +236,31 @@ def inner_props(channels: list[str]) -> str:
             "audio.position=[ %s ] priority.session=0 object.linger=true }" % (INNER, " ".join(channels)))
 
 
+def things(dump: str) -> list[dict] | None:
+    """Everything a `pw-dump` lists, or None when it can't be read. When something changes while
+    it is being written, `pw-dump` adds a second list with what changed: that is folded in."""
+    found: dict = {}
+    text, at, decoder = dump.strip(), 0, json.JSONDecoder()
+    try:
+        while at < len(text):
+            part, at = decoder.raw_decode(text, at)
+            while at < len(text) and text[at].isspace():
+                at += 1
+            for o in part:
+                if o.get("info") is None and o["id"] in found and len(o) <= 2:
+                    del found[o["id"]]                  # it went away
+                else:
+                    found[o["id"]] = o
+    except (ValueError, TypeError, AttributeError, KeyError):
+        if not found:
+            return None
+    return list(found.values()) if text else None
+
+
 def real_sinks(dump: str) -> list[dict]:
     """The sound outputs a `pw-dump` lists, without Soirée's own."""
-    try:
-        objects = json.loads(dump)
-    except ValueError:
+    objects = things(dump)
+    if objects is None:
         return []
     found = []
     for o in objects:
@@ -254,9 +275,8 @@ def real_sinks(dump: str) -> list[dict]:
 
 def own(dump: str, name: str = SINK) -> dict | None:
     """One of Soirée's own parts of the sound system, if it is there: its number and channels."""
-    try:
-        objects = json.loads(dump)
-    except ValueError:
+    objects = things(dump)
+    if objects is None:
         return None
     for o in objects:
         props = (o.get("info") or {}).get("props") or {}
@@ -272,9 +292,8 @@ def own_sink(dump: str) -> dict | None:
 def said_late(dump: str, step_ms: float = STEP_FRAMES / RATE * 1000) -> dict[str, int]:
     """How late each output says it plays, in ms. Bluetooth speakers tell the sound system
     roughly how slow they are; outputs that say nothing count as 0."""
-    try:
-        objects = json.loads(dump)
-    except ValueError:
+    objects = things(dump)
+    if objects is None:
         return {}
     names = {o["id"]: ((o.get("info") or {}).get("props") or {}).get("node.name") for o in objects}
     out: dict[str, int] = {}
@@ -431,9 +450,8 @@ def settle(speakers: list[dict], heard: dict[str, int]) -> tuple[list[dict], int
 
 def microphones(dump: str) -> list[dict]:
     """The microphones a `pw-dump` lists."""
-    try:
-        objects = json.loads(dump)
-    except ValueError:
+    objects = things(dump)
+    if objects is None:
         return []
     found = []
     for o in objects:
@@ -476,10 +494,14 @@ class Surround:
         self.lock = asyncio.Lock()          # one change to the sound system at a time
 
     async def look(self) -> str:
-        code, out = await self.run("pw-dump", timeout=8)
-        self.present = real_sinks(out) if code == 0 else []
-        self.mics = microphones(out) if code == 0 else []
-        return out if code == 0 else ""
+        """Reads the sound system's state. Gives "" when it can't be read; what was known before then stands."""
+        for _ in range(3):
+            code, out = await self.run("pw-dump", timeout=8)
+            if code == 0 and things(out) is not None:
+                self.present, self.mics = real_sinks(out), microphones(out)
+                return out
+            await asyncio.sleep(0.3)
+        return ""
 
     async def keep(self, plan: dict | None) -> None:
         async with self.lock:
@@ -488,6 +510,8 @@ class Surround:
     async def _keep(self, plan: dict | None) -> None:
         self.plan = plan
         dump = await self.look()
+        if not dump:
+            return                          # the sound system gave no answer: leave everything as it is, the next round looks again
         speakers = (plan or {}).get("speakers") or []
         here = {s["sink"] for s in self.present}
         if not plan or not plan.get("on") or not ready(speakers, here):
@@ -556,6 +580,14 @@ class Surround:
                 self.volumes[s["sink"]] = (ids[s["sink"]], volume)
         for sink in [k for k in self.loops if k not in {s["sink"] for s in speakers}]:
             await self.stop_loop(sink)
+
+    async def set_volume(self, sink: str, volume: float) -> None:
+        """One speaker's own loudness, at once, whether surround is on or not."""
+        await self.look()
+        found = next((s for s in self.present if s["sink"] == sink), None)
+        if found:
+            await self.run("wpctl", "set-volume", str(found["id"]), f"{volume:.2f}", timeout=6)
+            self.volumes[sink] = (found["id"], round(volume, 2))
 
     async def stand_down(self, dump: str = "") -> None:
         """Sound goes back to the ordinary output."""

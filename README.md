@@ -139,16 +139,23 @@ Bluetooth speakers behind you, and so on. It is off until you set it up in
 **Settings > Surround sound**.
 
 - **Speakers:** a picture of the room from above. Go to a place, press OK and choose the
-  speaker that stands there. It plays a sound so you can check. The front needs both
-  sides: one speaker in the middle, or one on each side. Pair Bluetooth speakers on the
-  same page.
+  speaker that stands there. The front needs both sides: a TV or soundbar in the middle, a
+  stereo pair, or one speaker on each side. Pair Bluetooth speakers on the same page.
+- **A stereo pair** (two speakers that connect as one, such as powered bookshelf speakers):
+  choose it at Front left or Front right and answer "A stereo pair". It then takes both
+  places, and the same goes for the rear. If its two speakers stand the other way round,
+  "Swap left and right" on that place fixes it.
+- **Sound test and loudness:** after you choose a speaker it plays a sound, so you can check
+  it is the right one, and left and right set how loud that speaker is. For a pair, only
+  the speaker of the place you chose plays. The same test is under each place later.
 - **Timing with a microphone:** Bluetooth speakers all play late, each by its own amount.
   Plug a USB microphone or webcam into the box, put it where you sit and press Start. Each
   speaker plays short bursts of noise, Soirée hears when they arrive, and every speaker is
   made to wait for the slowest one.
 - **Timing by ear:** without a microphone. You hear a click from the front speaker and from
   one other, and move that one with left and right until it sounds like a single click.
-- **Loudness of each speaker,** set one by one.
+  Up and down change that speaker's loudness while you listen.
+- **Loudness of each speaker,** set one by one with the same sound on each.
 - **Shows and music in stereo:** most streaming is stereo. "Surround effect" gives the rear
   speakers the sound that differs between left and right, "Same on every speaker" plays
   everything everywhere, "Front only" keeps them for real surround sound.
