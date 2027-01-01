@@ -584,7 +584,11 @@ function surroundPage() {
           ['same', 'Same on every speaker', 'Every speaker plays the whole sound, like one big speaker around you.'],
           ['off', 'Front only', 'The other speakers only play when a show or game has real surround sound.']], u.fill, mode => go('surround_fill', {mode}))},
       {label: 'Sound behind the picture', value: ms(u.late), note: 'Waiting for the slowest speaker makes all sound late. Players that ask are told by how much, so they can hold the picture back.', act: () => push(new Tune('late'))},
-      {label: 'Keep in time while playing', gap: true, value: u.watch.on ? 'On' : 'Off', off: !ready && !u.watch.on, always: u.watch.on && !!u.watch.last,
+      {label: 'Chime when a speaker comes back', gap: true, value: !u.chime.ready ? 'After measuring' : u.chime.on ? 'On' : 'Off', off: !u.chime.ready, always: !!u.chime.last,
+        note: u.chime.last ? `At ${u.chime.last.at}: ` + u.chime.last.speakers.map(s => s.by_ms === null ? `${s.label} came back but was not heard clearly, so it was left as it was` : s.by_ms ? `${s.label} came back and now plays ${ms(Math.abs(s.by_ms))} ${s.by_ms > 0 ? 'later' : 'earlier'}` : `${s.label} came back still in time`).join('. ') + '.'
+          : 'A Bluetooth speaker plays late by a new amount every time it reconnects. When one comes back, it and one other speaker play a short chime, and the microphone you measured with sets it right. Leave that microphone plugged in.',
+        act: () => go('surround_chime', {on: !u.chime.on})},
+      {label: 'Keep in time while playing', value: u.watch.on ? 'On' : 'Off', off: !ready && !u.watch.on, always: u.watch.on && !!u.watch.last,
         note: u.watch.on && u.watch.last ? watched(u.watch.last) : 'A trial that is not dependable yet: real wireless speakers wobble in time more than it can follow, so it often finds nothing. Leave the microphone plugged in: while a show or music plays with Surround effect, Soirée listens to the room and sets a rear speaker right when it drifts. It plays no test sound. What it hears stays on this box and is not kept.',
         act: async () => {
           if (u.watch.on) return go('surround_watch', {on: false});

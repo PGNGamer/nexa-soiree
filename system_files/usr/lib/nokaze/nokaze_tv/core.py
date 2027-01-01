@@ -99,6 +99,9 @@ class Core:
         self.keeper: tuple | None = None        # (the speakers it is for, the live.Keeper that decides what to do)
         self.watch_log: list[dict] = []         # the last looks, for the "What it heard" page
         self.calling: dict[str, tuple[float, float]] = {}      # Bluetooth speaker -> (when to call it next, how long to wait after that)
+        self.present_before: set = set()      # the speakers that were there at the last look; none at first, so at start all have "come back"
+        self.returned: dict = {}              # Bluetooth speakers that came back and are waiting for their chime: when each came
+        self.chimed = None                     # what the last chime found, for the screen
         self.front = HOME
         self.jobs: dict[str, float] = {}
         self.installed: set[str] = set()
@@ -976,6 +979,7 @@ class Core:
                 "playing": self.surround.active, "shape": surround.layout_name(surround.layout(plan["speakers"])) if speakers else None,
                 "fill": fill, "fills": [[k, v["name"]] for k, v in surround.FILLS.items()], "listening": self.listening,
                 "watch": {"on": bool((plan.get("watch") or {}).get("on")), "last": self.watch_last},
+                "chime": {"on": bool(plan.get("chime", True)), "ready": bool((plan.get("mic") or {}).get("source")), "last": self.chimed},
                 "correct": bool(plan.get("correct", True)), "corrected": sum(1 for s in plan["speakers"] if s.get("eq")),
                 "complete": surround.ready(plan["speakers"], {s["sink"] for s in plan["speakers"]}), "measured": plan.get("measured"),
                 "mic": {"where": "front" if (plan.get("mic") or {}).get("where") == "front" else "seat",
@@ -997,7 +1001,68 @@ class Core:
                 except Exception:                    # a failed check must never stop the sound being kept up
                     log.exception("Checking the speakers' timing failed.")
             self.call_speakers(plan)
+            try:
+                await self.chime_returned(plan)
+            except Exception:                        # never in the way of keeping the sound up
+                log.exception("Timing a speaker that came back failed.")
             await asyncio.sleep(3)
+
+    CHIME_AFTER = 6.0           # seconds a speaker has been back before it is timed: its connection settles first
+
+    async def chime_returned(self, plan: dict) -> None:
+        """A Bluetooth speaker that comes back plays late by a new amount. It and a speaker that stayed play a short
+        chime, and the microphone of the last measurement sets the one that came back right again."""
+        placed = {s["sink"]: s for s in plan["speakers"]}
+        here = {s["sink"] for s in self.surround.present}
+        wireless = {k for k in placed if surround.bluetooth_address(k)}
+        now = time.monotonic()
+        for sink in (here - self.present_before) & wireless:
+            self.returned[sink] = now
+        self.present_before = here
+        for sink in [k for k in self.returned if k not in here or k not in placed]:
+            del self.returned[sink]                 # gone again, or no longer part of the set
+        source = (plan.get("mic") or {}).get("source")
+        if not self.returned or not plan["on"] or not plan.get("chime", True) or not source or not self.surround.active:
+            if not (plan["on"] and plan.get("chime", True) and source):
+                self.returned.clear()               # nothing to time them with: don't chime much later out of the blue
+            return
+        if now - max(self.returned.values()) < self.CHIME_AFTER or self.listening or (self.surround.player and not self.surround.player.done()):
+            return
+        if not any(m["source"] == source for m in self.surround.mics):
+            self.returned.clear()                   # the microphone is not plugged in: nothing to be done
+            return
+        port = await self.surround.mic_port(str(source))
+        back = [s["sink"] for s in plan["speakers"] if s["sink"] in self.returned and s["sink"] in here]
+        self.returned.clear()
+        if not port or len(placed.keys() & here) < 2:
+            return
+        front = lambda k: placed[k]["role"] in ("front", "front_left", "front_right")
+        others = sorted((k for k in placed.keys() & here if k not in back), key=lambda k: (not front(k), k))
+        stayed = others[0] if others else sorted(back, key=lambda k: (not front(k), k))[0]      # all came back: the front one is what the rest go by
+        told = []
+        for sink in [k for k in back if k != stayed]:
+            got = None
+            for _ in range(2):                      # once more if someone talked over it
+                got = await self.surround.time_against(port, plan["speakers"], sink, stayed)
+                if got:
+                    break
+                await asyncio.sleep(1.0)
+            label = placed[sink].get("label") or sink
+            if not got:
+                told.append({"label": label, "by_ms": None})
+                continue
+            heard = surround.at_seat({sink: got[0], stayed: got[1]}, plan["speakers"], plan.get("mic"))
+            move = heard[stayed] - heard[sink]
+            if abs(move) > CLOSE_ENOUGH_MS:
+                plan["speakers"], plan["late_ms"], move = surround.rejoin(plan["speakers"], plan.get("late_ms"), sink, heard[sink], heard[stayed])
+                await self.surround_changed()
+            else:
+                move = 0
+            told.append({"label": label, "by_ms": move})
+            log.info("%s came back and was heard %d ms off %s: moved by %d ms", label, heard[stayed] - heard[sink], placed[stayed].get("label") or stayed, move)
+        if told:
+            self.chimed = {"at": datetime.now().strftime("%H:%M"), "against": placed[stayed].get("label") or stayed, "speakers": told}
+            await self.push()
 
     def call_speakers(self, plan: dict) -> None:
         """Bluetooth speakers that have a place but aren't connected are called, again and again, so they join by
@@ -1268,6 +1333,7 @@ class Core:
         if not port:
             raise Refused("That microphone gives no sound.")
 
+        plan.setdefault("mic", {})["source"] = str(a["source"])       # the microphone a speaker that comes back is timed with later
         passes = [1]
 
         async def tell(step):
@@ -1338,6 +1404,12 @@ class Core:
              "by_tone": s["sink"] in got.get("by_tone", []), "unclear": s["sink"] in got.get("unclear", []),
              "filters": len(s.get("eq") or []) if at_seat and s["sink"] in got["curves"] and s["sink"] not in noisy else None,
              "biggest": biggest(s)} for s in plan["speakers"]]}
+
+    async def op_surround_chime(self, a):
+        """Whether a Bluetooth speaker that comes back is timed again with a short chime."""
+        self.need_admin()
+        self.surround_plan()["chime"] = bool(a.get("on"))
+        self.store.save()
 
     async def op_surround_correct(self, a):
         """Room correction on or off. What was measured is kept either way."""

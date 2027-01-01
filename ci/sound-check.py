@@ -272,6 +272,23 @@ async def main():
     say("and the honky one sounds like the front one", all_heard and abs(honk_now) <= 2.5, f"around 1 kHz it is {honk_now and round(honk_now, 1)} dB off the front speaker, was 8")
     await box.stop_sound()
 
+    # A Bluetooth speaker that comes back plays late by a new amount. Here the rear left one is 30 ms later than it
+    # was. It and the front speaker play the chime at the same moment, and the microphone tells the two apart.
+    plan["speakers"] = [dict(s, delay_ms=s["delay_ms"] + 30) if s["sink"] == "rear_l" else s for s in plan["speakers"]]
+    await box.keep(plan)
+    await asyncio.sleep(2)
+    started = box.restarts
+    got = await box.time_against("room:monitor_FL", plan["speakers"], "rear_l", "tv")
+    say("the chime hears how far a speaker that came back is off", got is not None and abs((got[0] - got[1]) - 30) <= 2,
+        f"heard {got and got[0]} ms and {got and got[1]} ms, so {got and got[0] - got[1]} ms apart; it was set 30 ms late")
+    if got:
+        plan["speakers"], plan["late_ms"], move = surround.rejoin(plan["speakers"], plan.get("late_ms"), "rear_l", got[0], got[1])
+        await box.keep(plan)
+        await asyncio.sleep(1.5)
+        again = await box.time_against("room:monitor_FL", plan["speakers"], "rear_l", "tv")
+        say("and set right by that, it arrives with the others again", again is not None and abs(again[0] - again[1]) <= 2 and box.restarts == started,
+            f"moved by {move} ms, now {again and again[0] - again[1]} ms apart, speaker programs started {box.restarts - started} times meanwhile")
+
     # The sound character: more bass and less treble, set while the speakers go on playing.
     await box.keep(plan)
     await asyncio.sleep(5)                      # the speakers' programs start again here: let them settle before the tone's low start

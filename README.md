@@ -195,6 +195,15 @@ bass and voice buttons the way you like them first, and leave them there afterwa
 room correction on or off, what the other speakers play for stereo sound ("Surround effect",
 "Same on every speaker", "Front only"), how far sound is behind the picture, and:
 
+- **Chime when a speaker comes back:** a Bluetooth speaker plays late by a new amount every
+  time it connects, also after the box starts. Once it has been back for six seconds, it and
+  one speaker that stayed play a chime of two and a half seconds at the same moment: notes
+  that glide up on the one, down on the other, so the microphone tells them apart even while
+  a show plays. The one that came back is then set right against the other. It needs the
+  microphone of the last measurement left plugged in, and does nothing without it. If the
+  chime is not heard clearly twice, the speaker is left as it was and the row says so. On by
+  default after the first measurement; wired speakers never chime.
+
 - **Keep in time while playing (a trial):** with the microphone left plugged in, Soirée
   listens to the room while a show or music plays, about 12 seconds every half minute, and
   works out from that sound alone whether the rear left and rear right speakers are still in

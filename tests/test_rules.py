@@ -2266,3 +2266,144 @@ def test_a_pitch_that_rings_is_turned_down_and_the_microphones_own_colour_is_lef
     tuned, _ = tone.tune(plan, {"bar": front, "a": honky}, {"bar": 0.0, "a": 0.0})
     cut = {s["sink"]: s for s in tuned}["a"]["eq"]
     assert len(cut) == 1 and abs(cut[0][0] - 800) < 10 and cut[0][2] <= -4.0
+
+
+def test_the_chime_times_two_speakers_at_once_by_their_own_notes(tmp_path):
+    np = pytest.importorskip("numpy")
+    import wave
+    rate = 48000
+    rng = np.random.default_rng(11)
+    path = surround.chime_pair(tmp_path / "chime.wav", 4, [2], [0, 1])
+    with wave.open(str(path)) as w:
+        assert w.getnchannels() == 4 and 2.4 <= w.getnframes() / rate <= 2.6             # short: two and a half seconds
+        sound = np.frombuffer(w.readframes(w.getnframes()), dtype="<i2").reshape(-1, 4).astype(float)
+    came, stayed = sound[:, 2], sound[:, 0]
+    assert np.array_equal(sound[:, 0], sound[:, 1]) and not sound[:, 3].any() and np.abs(came).max() > 8000 and np.abs(stayed).max() > 8000
+    assert abs(float(np.dot(came, stayed))) < 0.2 * float(np.dot(came, came))             # the two runs of notes are not alike
+
+    def late(x, ms, loud):
+        out = np.zeros(len(x) + 2 * rate)
+        at = rate // 2 + int(ms * rate / 1000)
+        for echo, share in ((0, 1.0), (9, 0.4), (31, 0.25)):
+            k = at + int(echo * rate / 1000)
+            out[k:k + len(x)] += x * loud * share
+        return out
+    pad = lambda x: np.concatenate((np.zeros(rate // 2), x, np.zeros(2 * rate - rate // 2)))
+    talk = np.fft.rfft(rng.standard_normal(len(came) + 2 * rate))
+    freq = np.fft.rfftfreq(len(came) + 2 * rate, 1 / rate)
+    talk[(freq < 200) | (freq > 3500)] = 0
+    film = np.fft.irfft(talk, len(came) + 2 * rate)
+    film = film / np.abs(film).max() * 6000                                               # a show that goes on playing meanwhile
+    for own_ms, ref_ms in ((210, 240), (395, 150), (120, 121)):
+        mic = late(came, own_ms, 0.2) + late(stayed, ref_ms, 0.3) + film + 60 * rng.standard_normal(len(film))
+        own, ref = surround.arrival(pad(came), mic), surround.arrival(pad(stayed), mic)
+        assert own[1] >= surround.SURE and ref[1] >= surround.SURE and abs(own[0] - own_ms) <= 1 and abs(ref[0] - ref_ms) <= 1
+    # One of the two silent (switched off again, or turned right down): it is not made up from the other's notes.
+    mic = late(stayed, 240, 0.3) + 60 * rng.standard_normal(len(film))
+    assert surround.arrival(pad(came), mic)[1] < surround.SURE and surround.arrival(pad(stayed), mic)[1] >= surround.SURE
+
+
+def test_a_speaker_that_comes_back_is_set_right_against_one_that_stayed():
+    plan = [speaker("bar", "front", 180), speaker("a", "rear_left", 60), speaker("b", "rear_right", 0)]
+    by = lambda speakers: {s["sink"]: s["delay_ms"] for s in speakers}
+    # It came back 35 ms slower than before: heard 35 ms after the one that stayed. It waits 35 ms less.
+    new, late, move = surround.rejoin(plan, 240, "a", 275, 240)
+    assert by(new) == {"bar": 180, "a": 25, "b": 0} and late == 240 and move == -35
+    # Faster than before: it waits longer. Nobody else moves.
+    new, late, move = surround.rejoin(plan, 240, "a", 200, 240)
+    assert by(new) == {"bar": 180, "a": 100, "b": 0} and move == 40
+    # So much slower that it is now the slowest of all: it can't be hurried, so everyone else waits more, and the picture too.
+    new, late, move = surround.rejoin(plan, 240, "a", 340, 240)
+    assert by(new) == {"bar": 220, "a": 0, "b": 40} and late == 280 and move == -100
+    # The slowest one came back quicker: now nobody needs to wait as long.
+    new, late, move = surround.rejoin(plan, 240, "b", 200, 240)
+    assert by(new) == {"bar": 140, "a": 20, "b": 0} and late == 200 and move == 40
+    assert by(plan) == {"bar": 180, "a": 60, "b": 0}                                      # the plan given in is not touched
+    assert surround.rejoin(plan, None, "a", 250, 240)[1] is None
+
+
+def test_the_chime_plays_when_a_bluetooth_speaker_comes_back_and_only_then(tmp_path, monkeypatch):
+    from nokaze_tv import core as c
+    core, ran = make_core(tmp_path, monkeypatch)
+    rear_l, rear_r = "bluez_output.AA_BB_CC_11_22_33.1", "bluez_output.DD_EE_FF_44_55_66.1"
+    plan = core.surround_plan()
+    plan.update(on=True, late_ms=240, speakers=[speaker("alsa_output.hdmi", "front", 180), speaker(rear_l, "rear_left", 60), speaker(rear_r, "rear_right", 0)],
+                mic={"source": "mic"})
+    box = core.surround
+    box.active, box.mics = True, [{"source": "mic", "label": "Mic"}]
+    everyone = [{"id": n, "sink": s["sink"], "label": s["sink"], "bluetooth": False} for n, s in enumerate(plan["speakers"])]
+    box.present = list(everyone)
+    clock, chimes, heard = [1000.0], [], {}
+    monkeypatch.setattr(c.time, "monotonic", lambda: clock[0])
+
+    async def port(source):
+        return "mic:capture_MONO"
+
+    async def time_against(port, speakers, sink, stayed):
+        chimes.append((sink, stayed))
+        return heard.get(sink)
+
+    async def keep(plan):
+        return None
+    box.mic_port, box.time_against, box.keep = port, time_against, keep
+    delays = lambda: {s["sink"]: s["delay_ms"] for s in plan["speakers"]}
+    look = lambda: go(core.chime_returned(plan))
+
+    # At start every Bluetooth speaker has just connected: both are timed, against the wired front one, once they have settled.
+    heard.update({rear_l: (240, 240), rear_r: (252, 240)})
+    look()
+    assert chimes == []                                                 # not at once: a connection needs a moment
+    clock[0] += 7
+    look()
+    assert chimes == [(rear_l, "alsa_output.hdmi"), (rear_r, "alsa_output.hdmi")]
+    assert delays() == {"alsa_output.hdmi": 192, rear_l: 72, rear_r: 0} and plan["late_ms"] == 252     # the right one is 12 ms slower: the others wait for it
+    assert [s["by_ms"] for s in core.chimed["speakers"]] == [0, -12] and core.surround_view()["chime"]["last"]["against"] == "alsa_output.hdmi"
+    # Nothing comes or goes: no chime, however long it plays.
+    chimes.clear()
+    clock[0] += 3600
+    look()
+    assert chimes == []
+    # One goes away and comes back 30 ms quicker than it was.
+    box.present = [s for s in everyone if s["sink"] != rear_l]
+    look()
+    box.present = list(everyone)
+    heard[rear_l] = (210, 240)
+    look()
+    clock[0] += 7
+    look()
+    assert chimes == [(rear_l, "alsa_output.hdmi")] and delays()[rear_l] == 102 and delays()[rear_r] == 0
+    # Not heard clearly, twice: it is left exactly as it was, and the screen says so.
+    chimes.clear()
+    box.present = [s for s in everyone if s["sink"] != rear_r]
+    look()
+    box.present = list(everyone)
+    heard[rear_r] = None
+    before = delays()
+    look()
+    clock[0] += 7
+    look()
+    assert chimes == [(rear_r, "alsa_output.hdmi")] * 2 and delays() == before and core.chimed["speakers"] == [{"label": rear_r, "by_ms": None}]
+    # Switched off in Fine-tune, the microphone unplugged, or never measured: no chime, and none later out of the blue.
+    for change in ("off", "no mic", "never measured"):
+        chimes.clear()
+        plan["chime"], box.mics, plan["mic"] = change != "off", [] if change == "no mic" else [{"source": "mic", "label": "Mic"}], {} if change == "never measured" else {"source": "mic"}
+        box.present = [s for s in everyone if s["sink"] != rear_l]
+        look()
+        box.present = list(everyone)
+        look()
+        clock[0] += 7
+        look()
+        plan["chime"], box.mics, plan["mic"] = True, [{"source": "mic", "label": "Mic"}], {"source": "mic"}
+        clock[0] += 60
+        look()
+        assert chimes == [], change
+    # A wired speaker that comes back keeps its timing: only Bluetooth changes it.
+    box.present = [s for s in everyone if s["sink"] != "alsa_output.hdmi"]
+    look()
+    box.present = list(everyone)
+    look()
+    clock[0] += 7
+    look()
+    assert chimes == []
+    go(core.op_surround_chime({"on": False}))
+    assert plan["chime"] is False and core.surround_view()["chime"] == {"on": False, "ready": True, "last": core.chimed}

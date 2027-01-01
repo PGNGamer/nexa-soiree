@@ -644,6 +644,47 @@ def pulses(path: Path, channels: int, sounding: list[int], level: int = 20000) -
     return _write(path, channels, frames)
 
 
+# When a Bluetooth speaker comes back, its lateness has usually changed. It is timed again with a short chime:
+# the speaker that came back and one that stayed play at the same moment, each its own run of notes, and the
+# microphone tells the two apart by their notes. Two and a half seconds, and it needs no silence around it.
+CHIME = {"came": ([0.20, 0.42, 0.83, 1.11, 1.67, 1.96], [1046.5, 1318.5, 1568.0, 1318.5, 1046.5, 1568.0]),
+         "stayed": ([0.31, 0.62, 0.97, 1.36, 1.81, 2.10], [1174.7, 1480.0, 1760.0, 1480.0, 1174.7, 1760.0])}
+
+
+def chime_pair(path: Path, channels: int, came: list[int], stayed: list[int], level: int = 16000) -> Path:
+    """The chime for timing one speaker against another: `came` and `stayed` are the channels of the two."""
+    frames = [[0] * channels for _ in range(int(RATE * 2.5))]
+    length, glide_over, ring, soft_start = int(0.13 * RATE), 0.07 * RATE, 0.04 * RATE, 0.004 * RATE
+    # The one that came back plays notes that glide up, the one that stayed notes that glide down. A note gliding
+    # up from another pitch is the same note a moment later, and would pass for it; one gliding down never does.
+    for sounding, (times, notes), up in ((came, CHIME["came"], True), (stayed, CHIME["stayed"], False)):
+        for at, pitch in zip(times, notes):
+            start, turn = int(at * RATE), 0.0
+            for i in range(length):
+                along = min(1.0, i / glide_over)
+                turn += 2 * math.pi * pitch * 1.5 ** (along if up else 1.0 - along) / RATE
+                shape = min(1.0, i / soft_start, (length - i) / (0.01 * RATE)) * math.exp(-i / ring)
+                v = int(level * shape * (0.8 * math.sin(turn) + 0.2 * math.sin(2 * turn)))
+                for c in sounding:
+                    frames[start + i][c] = v
+    return _write(path, channels, frames)
+
+
+def rejoin(speakers: list[dict], late_ms: int | None, sink: str, own_ms: float, stayed_ms: float) -> tuple[list[dict], int | None, int]:
+    """New delays after a speaker that came back was heard `own_ms` late, next to one that stayed and was heard
+    `stayed_ms` late (both with their present delays). Only the one that came back moves, unless it has become
+    the slowest of all: then everyone else waits a little more. Gives the speakers, how late the sound then is
+    against the picture, and by how much the speaker was moved."""
+    out = [dict(s) for s in speakers]
+    mine = next(s for s in out if s["sink"] == sink)
+    move = int(round(stayed_ms - own_ms))
+    mine["delay_ms"] = int(mine.get("delay_ms", 0)) + move
+    low = min(int(s.get("delay_ms", 0)) for s in out)      # below zero: it can't be hurried, so the others are held back. Above: nobody needs to wait that long.
+    for s in out:
+        s["delay_ms"] = max(0, min(MAX_DELAY_MS, int(s.get("delay_ms", 0)) - low))
+    return out, (max(0, min(500, late_ms - low)) if late_ms is not None else None), move
+
+
 def loudness(samples, sharp: bool = False) -> list[int]:
     """How loud it is in each millisecond. `sharp` listens only to the hiss in the sound, which the
     test bursts are full of and a room's hum and rumble are not."""
@@ -1125,22 +1166,24 @@ class Surround:
                 return ports[:count]
         return []
 
-    async def play_and_record(self, port: str, channels: list[str], sounding: list[str], path: Path, what: str) -> tuple | None:
+    async def play_and_record(self, port: str, channels: list[str], sounding: list[str], path: Path, what: str, also: tuple = ()) -> tuple | None:
         """Plays a test sound on some channels and records, side by side, what was sent and what the microphone
-        at `port` heard. Gives the two as lists of numbers up to 2**31, or None. The recording is not kept."""
+        at `port` heard. Gives the two as lists of numbers up to 2**31, or None. The recording is not kept.
+        `also` names more channels whose sent sound is wanted: they come between the two."""
+        sent, count = [sounding[0], *also], 2 + len(also)
         self.folder.mkdir(parents=True, exist_ok=True)
         out = self.folder / "heard.wav"
         out.unlink(missing_ok=True)
         quiet = {"stdout": asyncio.subprocess.DEVNULL, "stderr": asyncio.subprocess.DEVNULL}
         ear = await asyncio.create_subprocess_exec(
-            "pw-record", "--target", "0", "-P", "{ node.name=soiree_ear }", "--channels", "2",
+            "pw-record", "--target", "0", "-P", "{ node.name=soiree_ear }", "--channels", str(count),
             "--rate", str(RATE), "--format", "s32", str(out), **quiet)
         try:
-            ears = await self.ear_ports(2)
+            ears = await self.ear_ports(count)
             if not ears:
                 log.warning("%s on %s: the recorder did not start.", what, "+".join(sounding))
                 return None
-            for a, b in zip((f"{INNER}:monitor_{sounding[0]}", port), ears):
+            for a, b in zip([f"{INNER}:monitor_{c}" for c in sent] + [port], ears):
                 code, said = await self.run("pw-link", a, b, timeout=6)
                 if code != 0:
                     log.warning("%s on %s: could not connect %s to the recorder: %s", what, "+".join(sounding), a, said.strip()[:120])
@@ -1160,7 +1203,7 @@ class Surround:
                     ear.kill()
         try:
             with wave.open(str(out)) as w:
-                if w.getnchannels() != 2 or w.getsampwidth() != 4 or array.array("i").itemsize != 4:
+                if w.getnchannels() != count or w.getsampwidth() != 4 or array.array("i").itemsize != 4:
                     return None
                 both = array.array("i", w.readframes(w.getnframes()))
         except (OSError, EOFError, wave.Error):
@@ -1169,7 +1212,34 @@ class Surround:
             out.unlink(missing_ok=True)         # what the microphone heard is not kept
         if sys.byteorder == "big":
             both.byteswap()
-        return both[0::2], both[1::2]
+        return tuple(both[n::count] for n in range(count))
+
+    async def time_against(self, port: str, speakers: list[dict], sink: str, stayed: str) -> tuple[int, int] | None:
+        """Plays the chime on the speaker `sink` and on `stayed` at once, and gives how late the microphone heard
+        each, in ms. None when either was not clear. The fill is off for those seconds, so each note stays on its
+        own speaker; room correction and everything else stay as they are."""
+        channels = layout(speakers)
+        role = {s["sink"]: ROLES[s["role"]]["take"] for s in speakers}
+        if not self.active or sink not in role or stayed not in role:
+            return None
+        await self.stop_sound(keep_testing=True)
+        await self.plain()
+        try:
+            index = lambda take: [channels.index(c) for c in take]
+            path = named(chime_pair(self.folder / f"chime-{'-'.join(channels)}-{'-'.join(role[sink])}-{'-'.join(role[stayed])}.wav", len(channels),
+                                    index(role[sink]), index(role[stayed])), channels)
+            got = await self.play_and_record(port, channels, role[sink], path, "Chime", also=(role[stayed][0],))
+            if not got:
+                return None
+            own, ref = arrival(got[0], got[2], full=2 ** 31), arrival(got[1], got[2], full=2 ** 31)
+            log.info("Chime: the speaker that came back %s, the one that stayed %s", own, ref)
+            if not own or not ref or own[1] < SURE or ref[1] < SURE:
+                return None
+            return own[0], ref[0]
+        finally:
+            await self.stop_sound()                 # the next keep() brings the fill back
+            async with self.lock:
+                await self._keep(self.plan)
 
     async def hear(self, port: str, channels: list[str], sounding: list[str]) -> tuple[int, float] | None:
         """Plays the timing notes on some channels and returns how late the microphone at `port` heard them."""
