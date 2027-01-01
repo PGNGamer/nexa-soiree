@@ -755,6 +755,17 @@ class Surround:
         _, out = await self.run("pw-link", "-o", timeout=6)
         return next((line.strip() for line in out.splitlines() if line.strip().startswith(source + ":capture_")), None)
 
+    async def ear_ports(self, count: int) -> list[str]:
+        """The recorder's inputs, in the order of its channels, once it is there. The recorder names them itself:
+        asking for names of our own is refused by some versions."""
+        for _ in range(16):                     # it takes a moment to show up, longer on a busy box
+            await asyncio.sleep(0.25)
+            _, there = await self.run("pw-link", "-i", timeout=6)
+            ports = [line.strip() for line in there.splitlines() if line.strip().startswith("soiree_ear:")]
+            if len(ports) >= count:
+                return ports[:count]
+        return []
+
     async def hear(self, port: str, channels: list[str], sounding: list[str]) -> tuple[int, float] | None:
         """Plays the bursts on some channels and returns how late the microphone at `port` heard them."""
         self.folder.mkdir(parents=True, exist_ok=True)
@@ -762,16 +773,14 @@ class Surround:
         out.unlink(missing_ok=True)
         quiet = {"stdout": asyncio.subprocess.DEVNULL, "stderr": asyncio.subprocess.DEVNULL}
         ear = await asyncio.create_subprocess_exec(
-            "pw-record", "--target", "0", "-P", "{ node.name=soiree_ear }", "--channels", "2", "--channel-map", "AUX0,AUX1",
+            "pw-record", "--target", "0", "-P", "{ node.name=soiree_ear }", "--channels", "2",
             "--rate", str(RATE), "--format", "s32", str(out), **quiet)
         try:
-            wires = ((f"{INNER}:monitor_{sounding[0]}", "soiree_ear:input_AUX0"), (port, "soiree_ear:input_AUX1"))
-            for _ in range(16):                     # the recorder takes a moment to show up, longer on a busy box
-                await asyncio.sleep(0.25)
-                _, there = await self.run("pw-link", "-i", timeout=6)
-                if "soiree_ear:input_AUX1" in there:
-                    break
-            for a, b in wires:
+            ears = await self.ear_ports(2)
+            if not ears:
+                log.warning("Listening for %s: the recorder did not start.", "+".join(sounding))
+                return None
+            for a, b in zip((f"{INNER}:monitor_{sounding[0]}", port), ears):
                 code, said = await self.run("pw-link", a, b, timeout=6)
                 if code != 0:
                     log.warning("Listening for %s: could not connect %s to the recorder: %s", "+".join(sounding), a, said.strip()[:120])
@@ -823,7 +832,7 @@ class Surround:
         mic = next((m for m in self.mics if port.startswith(m["source"] + ":")), None)
         before = None
         ear = await asyncio.create_subprocess_exec(
-            "pw-record", "--target", "0", "-P", "{ node.name=soiree_ear }", "--channels", "3", "--channel-map", "AUX0,AUX1,AUX2",
+            "pw-record", "--target", "0", "-P", "{ node.name=soiree_ear }", "--channels", "3",
             "--rate", str(RATE), "--format", "s32", str(out), **quiet)
         try:
             if mic:
@@ -832,14 +841,14 @@ class Surround:
                 before = (found.group(1) if found else "1.0", "MUTED" in said)
                 await self.run("wpctl", "set-mute", str(mic["id"]), "0", timeout=6)
                 await self.run("wpctl", "set-volume", str(mic["id"]), "1.0", timeout=6)
-            for _ in range(16):
-                await asyncio.sleep(0.25)
-                _, there = await self.run("pw-link", "-i", timeout=6)
-                if "soiree_ear:input_AUX2" in there:
-                    break
-            for a, b in ((f"{INNER}:monitor_FL", "soiree_ear:input_AUX0"), (f"{INNER}:monitor_FR", "soiree_ear:input_AUX1"), (port, "soiree_ear:input_AUX2")):
-                code, _ = await self.run("pw-link", a, b, timeout=6)
+            ears = await self.ear_ports(3)
+            if not ears:
+                log.warning("Listening to the room: the recorder did not start.")
+                return None
+            for a, b in zip((f"{INNER}:monitor_FL", f"{INNER}:monitor_FR", port), ears):
+                code, said = await self.run("pw-link", a, b, timeout=6)
                 if code != 0:
+                    log.warning("Listening to the room: could not connect %s to the recorder: %s", a, said.strip()[:120])
                     return None
             await asyncio.sleep(seconds + 0.5)
         finally:
