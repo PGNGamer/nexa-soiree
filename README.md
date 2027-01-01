@@ -154,14 +154,24 @@ that speaker is.
 say how far away you sit and the timing is worked out for your seat.
 
 **3. Measure.** One run sets three things. First the room is listened to by itself. Then each
-speaker plays a few soft rising notes and one gliding tone, about 15 seconds for each.
+speaker plays a few soft rising notes and one gliding tone, about 15 seconds for each. Point
+the microphone at the ceiling, so no speaker is favoured.
 - Timing: Bluetooth speakers all play late, each by its own amount. Every speaker is made to
-  wait for the slowest one.
-- Loudness: every speaker is set equally loud where the microphone is (only with the
-  microphone at your seat).
-- Room correction: low notes that boom in this room are turned down, and the other speakers
-  are brought towards the sound of the front one, with at most six gentle filters each. No
-  bass is asked of a speaker that has none, and nothing is lifted by more than 4 dB.
+  wait for the slowest one. Then it checks its own work: every speaker plays its notes once
+  more with its delay in place, what is still off by more than 3 ms is put right, and that is
+  checked once more. The screen says what the last check found.
+- A speaker whose short notes come out unclear (some soundbars reshape them, or open slowly
+  after silence) is timed from the long tone instead. If a speaker is not heard, the screen
+  says whether the microphone heard nothing at all or heard it without being able to time it.
+- Loudness: every speaker is set equally loud at your seat.
+- Room correction, for your seat: low notes that boom there are turned down; a single pitch
+  that rings out over its neighbours, which is what makes voices muddy or harsh, is turned
+  down on the front speaker; and the other speakers are brought towards the sound of the
+  front one. At most six gentle filters each. No bass is asked of a speaker that has none,
+  nothing is lifted by more than 4 dB, and a hole in the sound is not filled. A broad slope is
+  left alone, because that may just as well be the microphone's own colour.
+- Loudness and room correction are only set with the microphone at your seat: bass and tone
+  are different in every spot of a room. With the microphone by the TV only the timing is set.
 - Noise: the room's steady noise (a fan, the fridge) is told apart from noise that comes and
   goes (someone talking across the room, a door). If someone is talking while the room is
   listened to, it waits for a calmer moment. A tone that someone talked over is thrown away
@@ -198,6 +208,9 @@ room correction on or off, what the other speakers play for stereo sound ("Surro
 If a front speaker is switched off, sound goes back to the TV until it returns. If a rear one
 is off, the rest carry on.
 
+Nothing of this interrupts the sound: a speaker's delay, the fill, room correction and sound
+character are changed while it plays, and read back to see that they took.
+
 How it works: `nokaze_tv/surround.py` (routing, timing), `tone.py` (loudness, room correction,
 noise) and `live.py` (keeping in time from what plays). `ci/sound-check.sh` tries all of it
 against a real sound system with stand-in speakers of different lateness, loudness and sound, a
@@ -209,9 +222,11 @@ stand-in room has no echoes; echoes and noise were only tried in arithmetic on m
 Whether each app really holds its picture back is unknown. Telling players how late the sound
 is works on the PC build's sound system (PipeWire 1.6) and not on the Raspberry Pi build's
 older one (1.4). One Bluetooth radio carries two or three speakers well, not more. Keeping in
-time while playing ended right in roughly 8 to 9 of 10 made-up rooms and mostly changed nothing
-in the rest; on real speakers it has been reported as not working right and is not yet
-understood.
+time while playing is not dependable on real speakers: in made-up rooms where nothing wobbles
+it ended right in 8 to 9 of 10, but once every speaker and the microphone wobble in time by a
+millisecond, as real wireless speakers and USB microphones do, it can tell almost nothing
+(1 room of 24). It needs a different way of telling the speakers apart, which is not built
+yet. It only works with "Surround effect", not with "Same on every speaker".
 
 ## Raspberry Pi 5
 

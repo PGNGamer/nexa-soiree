@@ -585,7 +585,7 @@ function surroundPage() {
           ['off', 'Front only', 'The other speakers only play when a show or game has real surround sound.']], u.fill, mode => go('surround_fill', {mode}))},
       {label: 'Sound behind the picture', value: ms(u.late), note: 'Waiting for the slowest speaker makes all sound late. Players that ask are told by how much, so they can hold the picture back.', act: () => push(new Tune('late'))},
       {label: 'Keep in time while playing', gap: true, value: u.watch.on ? 'On' : 'Off', off: !ready && !u.watch.on, always: u.watch.on && !!u.watch.last,
-        note: u.watch.on && u.watch.last ? watched(u.watch.last) : 'A trial. Leave the microphone plugged in: while a show or music plays, Soirée listens to the room and sets a rear speaker right when it drifts. It plays no test sound. What it hears stays on this box and is not kept.',
+        note: u.watch.on && u.watch.last ? watched(u.watch.last) : 'A trial that is not dependable yet: real wireless speakers wobble in time more than it can follow, so it often finds nothing. Leave the microphone plugged in: while a show or music plays with Surround effect, Soirée listens to the room and sets a rear speaker right when it drifts. It plays no test sound. What it hears stays on this box and is not kept.',
         act: async () => {
           if (u.watch.on) return go('surround_watch', {on: false});
           const mics = await go('surround_mics');
