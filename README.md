@@ -134,70 +134,84 @@ Tried with a stand-in for her server, not with the real one.
 
 ## Surround sound from separate speakers (optional)
 
-Several speakers can play together as one surround set: the TV or a soundbar in front,
-Bluetooth speakers behind you, and so on. It is off until you set it up in
-**Settings > Surround sound**.
+Several speakers can play together as one surround set: the TV, a soundbar or a stereo pair
+in front, Bluetooth speakers behind you, and so on. It is off until you set it up in
+**Settings > Surround sound**, one screen with three steps and the room drawn beside them.
 
-- **Speakers:** a picture of the room from above. Go to a place, press OK and choose the
-  speaker that stands there. The front needs both sides: a TV or soundbar in the middle, a
-  stereo pair, or one speaker on each side. Pair Bluetooth speakers on the same page.
-- **A stereo pair** (two speakers that connect as one, such as powered bookshelf speakers):
-  choose it at Front left or Front right and answer "A stereo pair". It then takes both
-  places, and the same goes for the rear. If its two speakers stand the other way round,
-  "Swap left and right" on that place fixes it.
-- **A subwoofer plugged into another speaker** (for example into the sub output of powered
-  speakers): go to Subwoofer and choose "Plugged into" that speaker. The subwoofer channel
-  of real surround sound is then added to that speaker's sound. Ordinary stereo needs
-  nothing extra, because the speaker already passes its low notes on. Its sound test is a
-  low hum; how loud it is stays on the subwoofer's own knob.
-- **Sound test and loudness:** after you choose a speaker it plays a sound, so you can check
-  it is the right one, and left and right set how loud that speaker is. For a pair, only
-  the speaker of the place you chose plays. The same test is under each place later.
-- **Timing with a microphone:** Bluetooth speakers all play late, each by its own amount.
-  Plug a USB microphone or webcam into the box, put it where you sit and press Start. Each
-  speaker plays short bursts of noise, Soirée hears when they arrive, and every speaker is
-  made to wait for the slowest one. The microphone is set to its most sensitive for this,
-  and the bursts are found even when the room is louder than they are.
-- **Where the microphone is:** best where you sit. It can also stay by the TV: choose that
-  on this screen and say how far away you sit, and the timing is worked out for your seat
-  (sound takes about 3 ms per metre, so up there the front is heard early and the rear late).
+**1. Speakers.** A picture of the room from above. Go to a place, press OK and choose the
+speaker that stands there. It plays a sound so you can check, and left and right set how loud
+that speaker is.
+- The front needs both sides: a TV or soundbar in the middle, a stereo pair, or one speaker on
+  each side.
+- A stereo pair (two speakers that connect as one, such as powered bookshelf speakers): choose
+  it at Front left or Front right and answer "A stereo pair". It takes both places. If its two
+  speakers stand the other way round, "Swap left and right" on that place fixes it.
+- A subwoofer plugged into another speaker: under Subwoofer choose "Plugged into" that speaker.
+- Bluetooth speakers are paired on the same screens. A speaker that has a place is called again
+  by itself whenever it is missing, so switching it on is enough to bring it back.
+
+**2. Microphone.** Any USB microphone or webcam. Best where you sit. It can also stay by the TV:
+say how far away you sit and the timing is worked out for your seat.
+
+**3. Measure.** One run sets three things. First the room is listened to by itself. Then each
+speaker plays a few soft rising notes and one gliding tone, about 15 seconds for each.
+- Timing: Bluetooth speakers all play late, each by its own amount. Every speaker is made to
+  wait for the slowest one.
+- Loudness: every speaker is set equally loud where the microphone is (only with the
+  microphone at your seat).
+- Room correction: low notes that boom in this room are turned down, and the other speakers
+  are brought towards the sound of the front one, with at most six gentle filters each. No
+  bass is asked of a speaker that has none, and nothing is lifted by more than 4 dB.
+- Noise: the room's steady noise (a fan, the fridge) is told apart from noise that comes and
+  goes (someone talking across the room, a door). If someone is talking while the room is
+  listened to, it waits for a calmer moment. A tone that someone talked over is thrown away
+  and played again, up to three times; if it never gets a clean one, that speaker's loudness
+  and room correction stay as they were and the screen says so. A pitch at which the speaker
+  can't be heard above the room's own noise is left alone.
+
+**Sound character** is how the whole set sounds, to taste: Natural, Warm, Crisp, Cinema, Clear
+voices, Late night, or "Your own" with bass, voices and treble set by hand (6 dB up or down at
+most). Every profile keeps its own, children's profiles too, and it changes the moment someone
+else signs in. "Play some music" plays a short piece to hear it with. It is set while the
+speakers go on playing, with no gap in the sound. It is part of surround sound: with surround
+off, sound goes to the TV as it is. Room correction is separate and the same for everybody.
+
+A soundbar with a surround mode of its own (virtual surround, Dolby Pro Logic II and the like)
+makes up rear sound from stereo by itself. With real speakers behind you in the set, switch
+the soundbar to its stereo mode before measuring, so the two don't both do it. Set its own
+bass and voice buttons the way you like them first, and leave them there afterwards.
+
+**Fine-tune** holds everything that can be set by hand: timing by ear, each speaker's loudness,
+room correction on or off, what the other speakers play for stereo sound ("Surround effect",
+"Same on every speaker", "Front only"), how far sound is behind the picture, and:
+
 - **Keep in time while playing (a trial):** with the microphone left plugged in, Soirée
   listens to the room while a show or music plays, about 12 seconds every half minute, and
-  works out from that sound alone whether the rear left and rear right speakers are still
-  in time with the front. It plays no test sound. When two looks agree that a speaker has
+  works out from that sound alone whether the rear left and rear right speakers are still in
+  time with the front. It plays no test sound. When two looks agree that a speaker has
   drifted by 8 ms or more it is moved, and the next look checks that it turned up where it
-  belongs; if not, the move is taken back. It needs stereo sound, "Surround effect", one
-  front speaker or stereo pair, and it can't tell anything from a single voice in the
-  middle. What the microphone hears is worked on inside the box and not kept.
-  `nokaze_tv/live.py` explains how the speakers are told apart.
-- **Timing by ear:** without a microphone. You hear a click from the front speaker and from
-  one other, and move that one with left and right until it sounds like a single click.
-  Up and down change that speaker's loudness while you listen.
-- **Loudness of each speaker,** set one by one with the same sound on each.
-- **Shows and music in stereo:** most streaming is stereo. "Surround effect" gives the rear
-  speakers the sound that differs between left and right, "Same on every speaker" plays
-  everything everywhere, "Front only" keeps them for real surround sound.
-- **Sound behind the picture:** waiting for the slowest speaker makes all sound late, often
-  by a fifth of a second with Bluetooth. Soirée tells players how late, so they can hold
-  the picture back. The microphone sets this; you can change it by hand.
-- If a front speaker is switched off, sound goes back to the TV until it returns. If a
-  rear one is off, the rest carry on.
+  belongs; if not, the move is taken back. It needs stereo sound, "Surround effect" and one
+  front speaker or stereo pair, and it can't tell anything from a single voice in the middle.
+  "What it heard" lists the last looks, for seeing why it did or did not act. What the
+  microphone hears is worked on inside the box and not kept.
 
-How it works is described at the top of `nokaze_tv/surround.py`. `ci/sound-check.sh` tries
-all of it against a real sound system with stand-in speakers, a stand-in microphone and a
-stand-in room; the "Check surround sound" workflow runs that on Fedora 45 and Debian 13.
+If a front speaker is switched off, sound goes back to the TV until it returns. If a rear one
+is off, the rest carry on.
 
-Keeping in time while playing was also tried in 24 made-up rooms with echoes and noise, look
-after look. Starting in time, it stayed right in 23. With one rear speaker 35 ms late it ended
-right in 21, and with both 180 ms late in 19; in the others it mostly changed nothing. In one
-room it moved a speaker that was in time. So treat it as a trial, and run "Timing with a
-microphone" again if the sound ever seems off.
+How it works: `nokaze_tv/surround.py` (routing, timing), `tone.py` (loudness, room correction,
+noise) and `live.py` (keeping in time from what plays). `ci/sound-check.sh` tries all of it
+against a real sound system with stand-in speakers of different lateness, loudness and sound, a
+stand-in microphone and a stand-in room; the "Check surround sound" workflow runs that on
+Fedora 45 and Debian 13.
 
-**What that check can't show:** it has no real Bluetooth speaker and no real room. Pairing a
-speaker, how well the microphone hears over echo and noise, and whether each app really
-holds its picture back have not been tried on real hardware. Telling players how late the
-sound is works on the PC build's sound system (PipeWire 1.6) and not on the Raspberry Pi
-build's older one (1.4). One Bluetooth radio carries two or three speakers well, not more.
+**What has not been tried: anything real.** No real Bluetooth speaker, microphone or room. The
+stand-in room has no echoes; echoes and noise were only tried in arithmetic on made-up rooms.
+Whether each app really holds its picture back is unknown. Telling players how late the sound
+is works on the PC build's sound system (PipeWire 1.6) and not on the Raspberry Pi build's
+older one (1.4). One Bluetooth radio carries two or three speakers well, not more. Keeping in
+time while playing ended right in roughly 8 to 9 of 10 made-up rooms and mostly changed nothing
+in the rest; on real speakers it has been reported as not working right and is not yet
+understood.
 
 ## Raspberry Pi 5
 

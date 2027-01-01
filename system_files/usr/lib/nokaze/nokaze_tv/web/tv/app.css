@@ -191,3 +191,36 @@ button{all:unset;cursor:inherit}
 .spot.mic i{border-radius:.5rem;width:2.6rem;height:3.6rem}
 .plan .gap{position:absolute;left:62%;width:0;border-left:.16rem dashed rgba(255,255,255,.4)}
 .plan .gap span{position:absolute;left:1rem;top:45%;white-space:nowrap;font-size:1.5rem;color:#fff}
+
+/* Surround sound as one screen: the steps on the left, the room on the right */
+.setup .say{max-width:44rem;flex:1}
+.steps{margin:2.6rem 0 0 -1.4rem}
+.step{display:grid;grid-template-columns:3.4rem 1fr auto;gap:0 1.2rem;align-items:center;padding:1rem 1.6rem 1rem 1.4rem;color:var(--soft);font-size:1.9rem}
+.step i{font-style:normal;width:2.7rem;height:2.7rem;border-radius:50%;border:.16rem solid rgba(255,255,255,.4);display:grid;place-items:center;font-size:1.35rem;font-weight:600}
+.step i.none{border:0}
+.step.done i{background:var(--accent);border-color:var(--accent);color:#000}
+.step b{font-weight:500}
+.step .v{color:var(--quiet);font-size:1.6rem}
+.step .n{grid-column:2/-1;font-size:1.35rem;color:var(--quiet);line-height:1.35;margin-top:.15rem}
+.step.on{background:var(--accent);color:#000}
+.step.on b{font-weight:650}
+.step.on .v,.step.on .n{color:rgba(0,0,0,.72)}
+.step.on i{border-color:rgba(0,0,0,.6);color:#000}
+.step.on.done i{background:#000;border-color:#000;color:var(--accent)}
+.step.gap{margin-top:2rem}
+.step.off{opacity:.45}
+
+/* Your own sound character: three lines to set */
+.tones{margin-top:3rem;width:60rem}
+.tone{display:grid;grid-template-columns:10rem 1fr 7rem;gap:0 2rem;align-items:center;padding:1.5rem 1.8rem;font-size:1.9rem;color:var(--soft);border-radius:.4rem}
+.tone b{font-weight:500}
+.tone span{text-align:right;font-variant-numeric:tabular-nums;color:var(--quiet)}
+.tone .track{position:relative;height:.2rem;background:rgba(255,255,255,.22)}
+.tone .track i{position:absolute;top:50%;transition:left .15s,width .15s}
+.tone .ref{left:50%;width:.16rem;height:1.5rem;margin:-.75rem 0 0 -.08rem;background:rgba(255,255,255,.5)}
+.tone .fill{height:.2rem;margin-top:-.1rem;background:var(--accent)}
+.tone .me{width:1.5rem;height:1.5rem;margin:-.75rem 0 0 -.75rem;border-radius:50%;background:var(--accent)}
+.tone.on{background:rgba(255,255,255,.09);color:#fff}
+.tone.on b{font-weight:650}
+.tone.on span{color:#fff}
+.tone.on .me{box-shadow:0 0 0 .3rem #fff}

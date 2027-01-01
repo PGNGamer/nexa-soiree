@@ -200,13 +200,29 @@ async def main():
     # A microphone sets the timing. The stand-in room: every speaker is slow by its own amount
     # before its sound reaches the "microphone", as Bluetooth speakers are.
     await stand_in("room")
+    # They also differ in sound: the rear left one is honky (8 dB too much around 1 kHz), the rear right one only half as loud.
     slow = {"tv": 0.02, "rear_l": 0.18, "rear_r": 0.24}
+    colour = {"rear_l": '{ type = builtin name = tone%s label = bq_peaking control = { "Freq" = 1000.0 "Q" = 1.4 "Gain" = 8.0 } }'}
+    loud = {"rear_r": 0.5}
     for name, seconds in slow.items():
-        await asyncio.create_subprocess_exec(
-            "pw-loopback", "-n", f"air-{name}", "--delay", str(seconds),
-            "--capture-props", '{ target.object="%s" stream.capture.sink=true node.name="air_take_%s" }' % (name, name),
-            "--playback-props", '{ target.object="room" node.name="air_give_%s" }' % name,
-            stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL)
+        nodes, links, outs = [], [], []
+        for side in "LR":
+            nodes.append('{ type = builtin name = way%s label = delay config = { "max-delay" = 2 } control = { "Delay (s)" = %.3f } }' % (side, seconds))
+            nodes.append((colour.get(name) or '{ type = builtin name = tone%s label = copy }') % side)
+            nodes.append('{ type = builtin name = far%s label = mixer control = { "Gain 1" = %.2f } }' % (side, loud.get(name, 1.0)))
+            links.append('{ output = "way%s:Out" input = "tone%s:In" } { output = "tone%s:Out" input = "far%s:In 1" }' % (side, side, side, side))
+            outs.append(f'"far{side}:Out"')
+        air = WORK / f"air-{name}.conf"
+        air.write_text(surround.HEAD + """    { name = libpipewire-module-filter-chain
+      args = {
+        filter.graph = { nodes = [ %s ] links = [ %s ] inputs = [ "wayL:In" "wayR:In" ] outputs = [ %s ] }
+        capture.props = { node.name = "air_take_%s" target.object = "%s" stream.capture.sink = true audio.position = [ FL FR ] }
+        playback.props = { node.name = "air_give_%s" target.object = "room" audio.position = [ FL FR ] }
+      }
+    }
+]
+""" % (" ".join(nodes), " ".join(links), " ".join(outs), name, name, name))
+        await asyncio.create_subprocess_exec("pipewire", "-c", str(air), stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL)
     await asyncio.sleep(2)
     plan["speakers"] = [dict(s, delay_ms=0) for s in plan["speakers"]]
     await box.keep(plan)
@@ -226,6 +242,56 @@ async def main():
     total = surround.lateness(plan)
     say("and it knows how late the sound is against the picture", abs(total - max(again["heard"].values())) <= 2,
         f"noted {total} ms, measured {max(again['heard'].values())} ms")
+
+    # The same run hears how loud each speaker is and how it sounds, and sets loudness and room correction from that.
+    from nokaze_tv import tone
+    levels, curves = first["levels"], first["curves"]
+    say("it hears that one speaker is half as loud", len(levels) == 3 and abs((levels["tv"] - levels["rear_r"]) - 6.0) <= 1.5,
+        f"loudness at full volume, in dB: { {k: round(v, 1) for k, v in levels.items()} }")
+    tuned, quiet = tone.tune(plan["speakers"], curves, levels)
+    by = {s["sink"]: s for s in tuned}
+    honk = [f for f in by["rear_l"].get("eq") or [] if 790 <= f[0] <= 1270 and f[2] <= -3]
+    say("it hears that one speaker is honky, and turns that down", bool(honk) and not by["tv"].get("eq"), f"rear left: {by['rear_l'].get('eq')}, front: {by['tv'].get('eq')}")
+    plan["speakers"] = tuned
+    await box.keep(plan)
+    await asyncio.sleep(3)
+    await box.plain()                           # one speaker at a time, but with its volume and its filters in place
+    await asyncio.sleep(1)
+    now = {n: await box.sound_of("room:monitor_FL", channels, surround.ROLES[by[n]["role"]]["take"]) for n in names}
+    all_heard = all(now.values())
+    apart = max(v["level"] for v in now.values()) - min(v["level"] for v in now.values()) if all_heard else None
+    at_1k = tone.BANDS.index(min(tone.BANDS, key=lambda b: abs(b - 1000)))
+    honk_now = (now["rear_l"]["bands"][at_1k] - now["rear_l"]["level"]) - (now["tv"]["bands"][at_1k] - now["tv"]["level"]) if all_heard else None
+    say("after that all speakers are equally loud", all_heard and apart <= 1.5, f"{apart and round(apart, 1)} dB between the loudest and the quietest, volumes { {n: by[n]['volume'] for n in names} }")
+    say("and the honky one sounds like the front one", all_heard and abs(honk_now) <= 2.5, f"around 1 kHz it is {honk_now and round(honk_now, 1)} dB off the front speaker, was 8")
+    await box.stop_sound()
+
+    # The sound character: more bass and less treble, set while the speakers go on playing.
+    await box.keep(plan)
+    await asyncio.sleep(3)
+    front = surround.ROLES[by["tv"]["role"]]["take"]
+    as_made = await box.sound_of("room:monitor_FL", channels, front)
+    running = {k: v[0].pid for k, v in box.loops.items()}
+    box.tone = (6, 0, -6)
+    await box.keep(plan)
+    await asyncio.sleep(1.5)
+    still = {k: v[0].pid for k, v in box.loops.items()}
+    shaped = await box.sound_of("room:monitor_FL", channels, front)
+    around = lambda s, low, high: sum(v for c, v in zip(tone.BANDS, s["bands"]) if low <= c <= high) / sum(1 for c in tone.BANDS if low <= c <= high)
+    tilt = lambda s, low, high: around(s, low, high) - around(s, 700, 1400)
+    bass = tilt(shaped, 45, 70) - tilt(as_made, 45, 70) if as_made and shaped else None
+    treble = tilt(shaped, 7500, 10500) - tilt(as_made, 7500, 10500) if as_made and shaped else None       # just above where the highs begin to turn
+    say("a sound character is set while the speakers go on playing", running == still and len(still) == 3, f"speaker programs before {sorted(running.values())}, after {sorted(still.values())}")
+    say("and it is heard: more bass, less treble", bass is not None and 4.5 <= bass <= 6.5 and -6.5 <= treble <= -2.5,
+        f"asked for +6 dB of bass and -6 dB of treble, heard {bass and round(bass, 1)} and {treble and round(treble, 1)} dB")
+    box.live_tone = False                       # the other way, for sound systems that can't: the speakers are started again
+    box.tone = (0, 0, 0)
+    await box.keep(plan)
+    await asyncio.sleep(3)
+    back = await box.sound_of("room:monitor_FL", channels, front)
+    say("and taken away again it sounds as it was made", bool(back and as_made) and abs(tilt(back, 45, 70) - tilt(as_made, 45, 70)) <= 1 and abs(around(back, 700, 1400) - around(as_made, 700, 1400)) <= 1,
+        f"bass {back and as_made and round(tilt(back, 45, 70) - tilt(as_made, 45, 70), 1)} dB off, loudness {back and as_made and round(around(back, 700, 1400) - around(as_made, 700, 1400), 1)} dB off")
+    box.live_tone = True
     # Keeping in time while something plays: no test sound, only a "film" from an app. First everything is in time,
     # then the rear left speaker is set 30 ms late, as if it had reconnected with a different lateness.
     import random
@@ -239,7 +305,9 @@ async def main():
             voice = rng.uniform(-5000, 5000)        # a voice in the middle, and some sound of its own on each side
             frames += struct.pack("<hh", int(voice + rng.uniform(-2500, 2500)), int(voice + rng.uniform(-2500, 2500)))
         w.writeframes(bytes(frames))
-    await box.keep(plan)                        # after the test bursts the rear speakers get their share of the sound again
+    # (The rear right speaker is set 1 ms late first: in a real room two speakers never arrive at the very same instant.)
+    plan["speakers"] = [dict(s, delay_ms=s["delay_ms"] + 1) if s["sink"] == "rear_r" else s for s in plan["speakers"]]
+    await box.keep(plan)                        # after the test notes the rear speakers get their share of the sound again
     await asyncio.sleep(3)
     app = await asyncio.create_subprocess_exec("pw-cat", "-p", "--target", surround.SINK, "-P", "{ node.name=some_app }", str(film),
                                                stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL)
@@ -268,9 +336,9 @@ async def main():
     app.kill()
     show = lambda got: {k: (round(v[0], 1) if isinstance(v, tuple) else round(v)) for k, v in got.items()}
     ok = lambda got, name, want: name in got and abs(got[name][0] - want) <= 1.5
-    say("from a film's sound alone it hears that the speakers are in time", busy and ok(first, "rear_left", 0) and ok(first, "rear_right", 0), f"{show(first)}")
-    say("and that one has drifted, and by how much", ok(second, "rear_left", 30) and ok(second, "rear_right", 0), f"{show(second)}")
-    plan["speakers"] = [dict(s, delay_ms=s["delay_ms"] - 30) if s["sink"] == "rear_l" else s for s in plan["speakers"]]
+    say("from a film's sound alone it hears that the speakers are in time", busy and ok(first, "rear_left", 0) and ok(first, "rear_right", 1), f"{show(first)}")
+    say("and that one has drifted, and by how much", ok(second, "rear_left", 30) and ok(second, "rear_right", 1), f"{show(second)}")
+    plan["speakers"] = [dict(s, delay_ms=s["delay_ms"] - (30 if s["sink"] == "rear_l" else 1 if s["sink"] == "rear_r" else 0)) for s in plan["speakers"]]
     await box.keep(plan)
     await asyncio.sleep(2)
 
@@ -278,7 +346,7 @@ async def main():
     say("a microphone that hears nothing is not trusted", silent is None or silent[1] < surround.SURE, str(silent))
     plan["late_ms"] = 0
     await box.stop_sound()
-    await sh("pkill", "-f", "pw-loopback -n air-")
+    await sh("pkill", "-f", "pipewire -c .*air-")
     for name in ("room", "nobody"):
         await sh("pw-cli", "destroy", str(next(o["id"] for o in await dumped() if (o.get("info") or {}).get("props", {}).get("node.name") == name)))
     await box.keep(plan)

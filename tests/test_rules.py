@@ -1347,49 +1347,71 @@ def test_a_speaker_can_only_wait_so_earlier_makes_the_others_wait():
     assert plan[1]["delay_ms"] == 80                     # the plan given in is left alone
 
 
-def bursts(at_ms, level=9000, floor=0, seed=3, tail=0, hum=0):
-    """One channel of sound: the test bursts starting `at_ms` late, with noise, a mains hum and an echo tail."""
-    import math
-    import random
-    rng = random.Random(seed)
-    count = int((surround.PULSES[-1] + 1.7) * 48000)
-    out = [rng.uniform(-floor, floor) + hum * math.sin(2 * math.pi * 60 * i / 48000) for i in range(count)]
-    for start in surround.PULSES:
-        first = int(start * 48000) + at_ms * 48
-        for i in range(30 * 48 + tail * 48):
-            fade = 1.0 if i < 30 * 48 else 0.35 * (1 - (i - 30 * 48) / (tail * 48))      # the room rings on after a burst
-            if first + i < count:
-                out[first + i] += level * fade * rng.uniform(-1, 1)
-    return [int(v) for v in out]
+def heard_in_a_room(tmp_path, late, loud, floor=0, hum=0, echoes=0, seed=8):
+    """The timing notes as sent, and as a microphone hears them: `late` ms on, `loud` times as loud, with hiss, a mains hum and echoes."""
+    import array
+    import wave
+    np = pytest.importorskip("numpy")
+    with wave.open(str(surround.pulses(tmp_path / "notes.wav", 1, [0]))) as w:
+        notes = np.array(array.array("h", w.readframes(w.getnframes())), dtype=float)
+    rng = np.random.default_rng(seed)
+    count = len(notes) + 72000
+    room = rng.uniform(-floor, floor, count) + hum * np.sin(2 * np.pi * 60 * np.arange(count) / 48000) if floor or hum else np.zeros(count)
+    for ms, gain in [(late, loud)] + [(late + rng.uniform(3, 50), loud * rng.uniform(0.2, 0.5) * rng.choice([-1, 1])) for _ in range(echoes)]:
+        room[int(ms * 48):int(ms * 48) + len(notes)] += gain * notes
+    return np.concatenate([notes, np.zeros(72000)]), np.round(room)
 
 
-@pytest.mark.parametrize("late,level,floor,tail,hum", [
-    (0, 5000, 0, 0, 0), (25, 5000, 0, 0, 0), (183, 5000, 900, 0, 0), (240, 5000, 2500, 120, 0), (612, 5000, 1500, 60, 0),
-    (200, 800, 2000, 0, 0),         # the bursts are much quieter than the room
-    (150, 600, 300, 0, 8000),       # a loud hum from the mains
-    (95, 6, 4, 0, 0),               # a microphone that gives almost nothing
-    (420, 500, 1500, 80, 6000),     # everything at once
+@pytest.mark.parametrize("late,loud,floor,hum,echoes", [
+    (0, 0.25, 0, 0, 0), (25, 0.25, 0, 0, 0), (183, 0.25, 900, 0, 0), (240, 0.25, 2500, 0, 5), (612, 0.25, 1500, 0, 3),
+    (200, 0.04, 2000, 0, 0),        # the notes are much quieter than the room
+    (200, 0.025, 2000, 0, 3),       # buried, with echoes
+    (150, 0.03, 300, 8000, 0),      # a loud hum from the mains
+    (95, 0.0003, 4, 0, 0),          # a microphone that gives almost nothing
+    (420, 0.03, 1500, 6000, 4),     # everything at once
 ])
-def test_the_microphone_finds_how_late_a_speaker_is(late, level, floor, tail, hum):
-    found = surround.arrival(bursts(0, level=20000), bursts(late, level=level, floor=floor, seed=8, tail=tail, hum=hum))
-    assert found and abs(found[0] - late) <= 3 and found[1] >= surround.SURE
+def test_the_microphone_finds_how_late_a_speaker_is(tmp_path, late, loud, floor, hum, echoes):
+    found = surround.arrival(*heard_in_a_room(tmp_path, late, loud, floor, hum, echoes))
+    assert found and abs(found[0] - late) <= 1 and found[1] >= surround.SURE
 
 
-def test_the_microphone_is_not_trusted_when_it_hears_only_the_room():
-    import random
-    rng = random.Random(5)
-    sent = bursts(0, level=20000)
-    assert surround.arrival(sent, [0] * len(sent)) is None                                       # unplugged or muted
-    assert surround.arrival([0] * len(sent), sent) is None                                       # nothing was sent: volume at zero
-    rooms = [[int(rng.uniform(-4000, 4000)) for _ in range(len(sent))], bursts(0, level=0, floor=500, hum=7000)]
-    talk = [int(rng.uniform(-400, 400)) for _ in range(len(sent))]                               # someone talks: loud patches now and then
+def test_the_microphone_is_not_trusted_when_it_hears_only_the_room(tmp_path):
+    np = pytest.importorskip("numpy")
+    sent, _ = heard_in_a_room(tmp_path, 0, 1.0)
+    rng = np.random.default_rng(5)
+    count = len(sent)
+    assert surround.arrival(sent, np.zeros(count)) is None                                       # unplugged or muted
+    assert surround.arrival(np.zeros(count), sent) is None                                       # nothing was sent: volume at zero
+    talk = rng.uniform(-400, 400, count)                                                         # someone talks: loud patches now and then
     for _ in range(9):
-        start = rng.randrange(0, len(talk) - 20000)
-        for i in range(start, start + rng.randrange(3000, 16000)):
-            talk[i] += int(rng.uniform(-6000, 6000))
-    for room in rooms + [talk]:
-        found = surround.arrival(sent, room)
+        start, length = int(rng.integers(0, count - 20000)), int(rng.integers(3000, 16000))
+        talk[start:start + length] += rng.uniform(-6000, 6000, length)
+    for room in (rng.uniform(-4000, 4000, count), rng.uniform(-500, 500, count) + 7000 * np.sin(2 * np.pi * 60 * np.arange(count) / 48000), talk):
+        found = surround.arrival(sent, np.round(room))
         assert found is None or found[1] < surround.SURE * 0.75
+
+
+def test_the_timing_notes_are_soft_rising_notes_not_noise(tmp_path):
+    import array
+    import wave
+    with wave.open(str(surround.pulses(tmp_path / "notes.wav", 2, [1]))) as w:
+        both = array.array("h", w.readframes(w.getnframes()))
+    left, right = both[0::2], both[1::2]
+    assert max(map(abs, left)) == 0 and 12000 < max(map(abs, right)) <= 20000                   # only on the speaker asked for
+    first = right[int(surround.PULSES[0] * 48000):int(surround.PULSES[0] * 48000) + 6240]
+
+    def pitch(part):                                        # from how often the wave crosses zero
+        return sum(1 for a, b in zip(part, part[1:]) if a < 0 <= b) * 48000 / len(part)
+    assert abs(pitch(first[:480]) - 1100) < 250 and pitch(first[3360:3840]) > pitch(first[:480]) * 1.3     # it starts near C and glides up
+    assert abs(first[0]) < 50 and max(map(abs, first[:48])) < 6000 and max(map(abs, first[-96:])) < 300     # it starts and ends softly: no click
+    assert len(surround.NOTES) == len(surround.PULSES)
+
+
+def test_without_numpy_the_notes_are_still_found_by_their_loudness(tmp_path):
+    sent, heard = heard_in_a_room(tmp_path, 183, 0.25, floor=300)
+    found = surround.arrival_by_loudness([int(v) for v in sent], [int(v) for v in heard])
+    assert found and abs(found[0] - 183) <= 4 and found[1] >= surround.SURE
+    assert surround.arrival_by_loudness([int(v) for v in sent], [0] * len(sent)) is None
 
 
 def test_delays_from_what_the_microphone_heard():
@@ -1776,3 +1798,264 @@ def test_keeping_in_time_while_playing_listens_and_moves_a_drifted_speaker(tmp_p
     assert state["looks"] == looks and core.state()["surround"]["watch"]["on"] is False
     go(core.op_surround_mic_place({"where": "front", "distance_m": 40}))
     assert plan["mic"] == {"where": "front", "distance_m": 12.0} and core.state()["surround"]["mic"]["where"] == "front"
+
+
+# --- Loudness and room correction --------------------------------------------------
+
+def coloured_speaker(tmp_path, filters, loud=1.0, late=120, echoes=5, seed=3, no_bass_below=None):
+    """The sweep as sent, and as a microphone hears it from a speaker with this colour in a room with echoes."""
+    np = pytest.importorskip("numpy")
+    from nokaze_tv import tone
+    rate = tone.RATE
+    sweep = np.array([tone.sweep_value(i) for i in range(int(rate * (tone.SWEEP_SECONDS + 0.2)))])
+    spectrum, freq = np.fft.rfft(sweep), np.fft.rfftfreq(len(sweep), 1 / rate)
+    db = np.zeros(len(freq))
+    for pitch, sharp, gain in filters:
+        db += np.array([tone.peaking_db(pitch, sharp, gain, max(1.0, f)) for f in freq[::64]]).repeat(64)[:len(freq)]
+    if no_bass_below:
+        db += np.where(freq < no_bass_below, 24 * np.log2(np.maximum(freq, 1) / no_bass_below), 0)
+    played = np.fft.irfft(spectrum * 10 ** (db / 20), len(sweep)) * loud
+    rng = np.random.default_rng(seed)
+    room = 30.0 * rng.standard_normal(len(sweep) + 72000)
+    for ms, gain in [(late, 1.0)] + [(late + rng.uniform(3, 60), rng.uniform(0.15, 0.4) * rng.choice([-1, 1])) for _ in range(echoes)]:
+        room[int(ms * rate / 1000):int(ms * rate / 1000) + len(played)] += gain * played
+    return np.concatenate([sweep, np.zeros(72000)]), room
+
+
+def test_room_correction_turns_down_what_booms_and_matches_the_other_speakers_to_the_front(tmp_path):
+    import math
+    from nokaze_tv import tone
+    front = tone.response(*coloured_speaker(tmp_path, [(80, 3, 9), (160, 4, 6)], loud=0.5))                 # a fair speaker, a room that booms
+    small = tone.response(*coloured_speaker(tmp_path, [(1000, 1.4, 7), (4000, 1.4, -6)], loud=0.2, late=260, no_bass_below=150))
+    assert abs(front["late_ms"] - 120) <= 1 and abs(small["late_ms"] - 260) <= 1
+    assert abs((front["level"] - small["level"]) - 20 * math.log10(0.5 / 0.2)) < 4          # it hears which is louder, roughly by how much
+
+    def around(curve, low, high):
+        middle = sorted(v for c, v in zip(tone.BANDS, curve) if 300 <= c <= 3000)
+        return [v - middle[len(middle) // 2] for c, v in zip(tone.BANDS, curve) if low <= c <= high]
+
+    own, like = tone.design(front["bands"]), tone.design(small["bands"], front["bands"])
+    assert own and all(pitch <= 250 and gain < 0 for pitch, _, gain in own)                 # the front: only booming low notes, only down
+    assert 1 <= len(like) <= tone.MOST_FILTERS and all(tone.DEEPEST <= g <= tone.HIGHEST for _, _, g in like)
+    assert any(790 <= pitch <= 1270 and gain <= -3 for pitch, _, gain in like)              # the honk around 1 kHz comes down
+    assert not any(pitch < 140 and gain > 0 for pitch, _, gain in like)                     # no bass is asked of a speaker that has none
+    before = max(abs(a - b) for a, b in zip(around(small["bands"], 200, 8000), around(front["bands"], 200, 8000)))
+    now = max(abs(a - b) for a, b in zip(around(tone.after(small["bands"], like), 200, 8000), around(tone.after(front["bands"], own), 200, 8000)))
+    assert before > 6 and now < 4                                                            # it sounds much more like the front one
+    assert tone.design(front["bands"], front["bands"]) == own                                # matched to itself: only the booming notes again
+    assert tone.response([0.0] * 1000, [0.0] * 1000) is None
+
+
+def test_speakers_are_made_equally_loud_by_turning_the_louder_ones_down():
+    from nokaze_tv import tone
+    settings, quiet = tone.volumes({"tv": -4.0, "a": -10.0, "b": -10.0})
+    assert settings == {"tv": 0.79, "a": 1.0, "b": 1.0} and quiet == []                      # 6 dB is half as loud; the volume scale is cubic
+    settings, quiet = tone.volumes({"tv": -4.0, "a": -6.0, "b": -40.0})                      # one is far too quiet to be matched
+    assert quiet == ["b"] and settings == {"tv": 0.58, "a": 0.63, "b": 1.0}                 # the middle one comes down by 12 dB at most, not by 34
+    assert tone.volumes({}) == ({}, [])
+    plan = [speaker("tv", "front"), speaker("a", "rear_left"), speaker("boom", "sub")]
+    flat = [0.0] * len(tone.BANDS)
+    honky = [8.0 if 790 <= c <= 1270 else 0.0 for c in tone.BANDS]
+    tuned, quiet = tone.tune(plan, {"tv": flat, "a": honky, "boom": flat}, {"tv": 0.0, "a": -6.0, "boom": -30.0})
+    by = {s["sink"]: s for s in tuned}
+    assert by["tv"]["eq"] == [] and by["a"]["eq"] and "eq" not in by["boom"] and by["boom"]["volume"] == 1.0    # a subwoofer is left as it is
+    assert by["a"]["volume"] == 1.0 and 0.55 < by["tv"]["volume"] < 0.8 and quiet == []         # the honk it loses makes "a" quieter still
+    kept, _ = tone.tune(plan, {"tv": flat, "a": honky}, {"tv": 0.0, "a": -6.0}, set_loudness=False)
+    assert [s["volume"] for s in kept] == [1.0, 1.0, 1.0]                                    # with the microphone by the TV, loudness is left alone
+    assert plan[1].get("eq") is None                                                         # the plan given in is not touched
+
+
+def test_a_speakers_filters_sit_in_its_carrier_and_can_be_left_out():
+    channels = ["FL", "FR", "RL", "RR"]
+    rear = {**speaker("a", "rear_left", 40), "eq": [[1007.9, 1.4, -4.4], [4031.7, 1.4, 3.0]]}
+    text = surround.carrier_config(2, rear, channels, "effect")
+    assert text.count("bq_peaking") == 6 and '"Freq" = 1007.9 "Q" = 1.40 "Gain" = -4.4' in text              # both filters, on both sides
+    assert 'name = roomL label = mixer control = { "Gain 1" = 0.7079 }' in text                               # 3 dB quieter first, so the lift can't clip
+    assert '{ output = "outL:Out" input = "roomL:In 1" }' in text and '{ output = "roomL:Out" input = "eqL0:In" }' in text
+    assert '{ output = "eqL1:Out" input = "toneL:In 1" }' in text and text.count("{") == text.count("}")      # then the sound character
+    plain = surround.carrier_config(2, rear, channels, "effect", eq=False)
+    assert plain.count("bq_peaking") == 2 and '{ output = "outL:Out" input = "toneL:In 1" }' in plain                       # while it is measured, and when correction is off
+    assert plain == surround.carrier_config(2, speaker("a", "rear_left", 40), channels, "effect")
+    wild = surround.carrier_config(2, {**rear, "eq": [[5, 99, 40]]}, channels, "off")
+    assert '"Freq" = 20.0 "Q" = 10.00 "Gain" = 6.0' in wild                                                   # nothing outside sane bounds reaches the speaker
+
+
+def test_bluetooth_speakers_with_a_place_are_called_until_they_join(tmp_path, monkeypatch):
+    from nokaze_tv import core as c
+    assert surround.bluetooth_address("bluez_output.AA_BB_CC_11_22_33.1") == "AA:BB:CC:11:22:33"
+    assert surround.bluetooth_address("alsa_output.pci-0000_00_1f.3.hdmi-stereo") is None
+    core, ran = make_core(tmp_path, monkeypatch)
+    plan = core.surround_plan()
+    plan.update(on=True, speakers=[speaker("alsa_output.hdmi", "front"), speaker("bluez_output.AA_BB_CC_11_22_33.1", "rear_left"),
+                                   speaker("bluez_output.DD_EE_FF_44_55_66.1", "rear_right")])
+    core.surround.present = [{"id": 1, "sink": "alsa_output.hdmi"}, {"id": 2, "sink": "bluez_output.DD_EE_FF_44_55_66.1"}]
+    clock = [500.0]
+    monkeypatch.setattr(c.time, "monotonic", lambda: clock[0])
+
+    def calls():
+        async def settle():
+            await asyncio.sleep(0)
+        go(settle())
+        return [cmd for cmd in ran if cmd.startswith("bluetoothctl connect")]
+
+    async def once():
+        core.call_speakers(plan)
+        await asyncio.sleep(0)
+    go(once())
+    assert calls() == ["bluetoothctl connect AA:BB:CC:11:22:33"]                             # only the one that is missing
+    clock[0] += 10
+    go(once())
+    assert len(calls()) == 1                                                                 # not again right away
+    clock[0] += 15
+    go(once())
+    assert len(calls()) == 2
+    clock[0] += 25                                                                           # the waits grow: 20 s, 30 s, 45 s ... two minutes at most
+    go(once())
+    assert len(calls()) == 2
+    core.surround.present.append({"id": 3, "sink": "bluez_output.AA_BB_CC_11_22_33.1"})
+    clock[0] += 500
+    go(once())
+    assert len(calls()) == 2 and not core.calling                                            # it joined: it is left in peace
+    core.surround.present.pop()
+    plan["on"] = False
+    go(once())
+    assert len(calls()) == 2                                                                 # surround is off: nobody is called
+
+
+def test_a_bluetooth_speakers_own_microphone_is_not_offered():
+    node = lambda n, name, **more: {"id": n, "info": {"props": {"node.name": name, "media.class": "Audio/Source", **more}}}
+    dump = json.dumps([node(1, "alsa_input.usb-mic", **{"node.description": "USB microphone"}), node(2, "bluez_input.AA_BB.0", **{"node.description": "JBL"}),
+                       node(3, "speakerphone", **{"device.api": "bluez5"})])
+    assert [m["source"] for m in surround.microphones(dump)] == ["alsa_input.usb-mic"]
+
+
+def test_steady_room_noise_and_someone_talking_are_told_apart(tmp_path):
+    np = pytest.importorskip("numpy")
+    from nokaze_tv import tone
+    rate = tone.RATE
+    rng = np.random.default_rng(12)
+
+    def hum_and_hiss(count, loud):                          # a fan: always there, always the same
+        return loud * rng.standard_normal(count) + 3 * loud * np.sin(2 * np.pi * 120 * np.arange(count) / rate)
+
+    def talking(count, loud, share=0.45):                   # a voice across the room: comes and goes
+        spectrum, freq = np.fft.rfft(rng.standard_normal(count)), np.fft.rfftfreq(count, 1 / rate)
+        spectrum[(freq < 200) | (freq > 3500)] = 0
+        voice = np.fft.irfft(spectrum, count)
+        voice *= loud / np.sqrt(np.mean(voice ** 2))
+        words = (rng.random(count // 9600 + 1) < share).repeat(9600)[:count]       # words of a fifth of a second
+        return voice * words
+
+    sent, heard = coloured_speaker(tmp_path, [(1000, 1.4, 6)], loud=0.25)
+    sent, heard = sent / 32768, heard / 32768               # as the recorder gives them: 1.0 is full scale
+    own = float(np.sqrt(np.mean(heard[int(0.2 * rate):int(2.8 * rate)] ** 2)))     # how loud the speaker is at the microphone
+
+    for fan in (own / 300, own / 30):                       # a quiet room, and one with a loud fan
+        quiet = tone.quiet_room(hum_and_hiss(2 * rate, fan))
+        calm = tone.response(sent, heard + hum_and_hiss(len(heard), fan), quiet=quiet)
+        assert calm["other"] <= 0.08                        # steady noise, however loud, is not "someone talking"
+        spoken = tone.response(sent, heard + hum_and_hiss(len(heard), fan) + talking(len(heard), own / 2), quiet=quiet)
+        assert spoken["other"] > tone.TOO_MUCH              # a voice half as loud as the speaker: that sweep is thrown away
+        faint = tone.response(sent, heard + hum_and_hiss(len(heard), fan) + talking(len(heard), own / 40), quiet=quiet)
+        assert faint["other"] <= tone.TOO_MUCH              # a murmur far below the speaker changes nothing worth a repeat
+
+    # A word spoken while the room itself is listened to doesn't pass for the room's steady noise.
+    fan = own / 300
+    alone, with_word = tone.quiet_room(hum_and_hiss(2 * rate, fan)), tone.quiet_room(hum_and_hiss(2 * rate, fan) + talking(2 * rate, own / 2, share=0.3))
+    assert with_word["rms"] < alone["rms"] * 2.5
+
+    # Where the fan is louder than the speaker, the speaker isn't judged: the 120 Hz hum covers the low notes.
+    loud_fan = tone.quiet_room(hum_and_hiss(2 * rate, own / 2))
+    masked = tone.response(sent, heard + hum_and_hiss(len(heard), own / 2), quiet=loud_fan)
+    at_120 = tone.BANDS.index(min(tone.BANDS, key=lambda b: abs(b - 120)))
+    clear = tone.response(sent, heard + hum_and_hiss(len(heard), own / 300), quiet=tone.quiet_room(hum_and_hiss(2 * rate, own / 300)))
+    assert at_120 in masked["unsure"] and at_120 not in clear["unsure"]
+    assert not any(abs(f[0] - tone.BANDS[at_120]) < 1 for f in tone.design(masked["bands"], skip=masked["unsure"]))
+    assert tone.quiet_room([0.0] * 100) is None
+
+
+def test_the_sound_character_sits_in_every_carrier_and_stays_within_bounds(tmp_path):
+    channels = ["FL", "FR", "RL", "RR"]
+    rear = speaker("a", "rear_left", 40)
+    plain = surround.carrier_config(2, rear, channels, "effect")
+    assert 'name = toneLbass label = bq_lowshelf control = { "Freq" = 120.0 "Q" = 0.70 "Gain" = 0.0 }' in plain      # always there, at nothing
+    assert 'name = toneL label = mixer control = { "Gain 1" = 1.0000 }' in plain
+    assert 'outputs = [ "toneLtreble:Out" "toneRtreble:Out" ]' in plain and plain.count("{") == plain.count("}")
+    cinema = surround.carrier_config(2, rear, channels, "effect", tone=surround.character({"character": "cinema"}))
+    assert '"Gain" = 4.0' in cinema and 'name = toneRtreble label = bq_highshelf control = { "Freq" = 7000.0 "Q" = 0.70 "Gain" = 2.0 }' in cinema
+    assert 'name = toneL label = mixer control = { "Gain 1" = 0.6310 }' in cinema               # 4 dB quieter first: the lift can't push past full scale
+    night = dict(surround.tone_controls(surround.character({"character": "night"})))
+    assert night["toneL:Gain 1"] == 0.7943 and night["toneRbass:Gain"] == -6.0                   # only the lift counts for that, not the cut
+    assert surround.character(None) == (0, 0, 0) and surround.character({"character": "nonsense"}) == (0, 0, 0)
+    assert surround.character({"character": "custom", "custom": [40, -2.4, "x"]}) == (0, 0, 0)  # rubbish is nothing at all
+    assert surround.character({"character": "custom", "custom": [40, -2.4]}) == (6, -2, 0)      # never more than 6 dB
+    assert surround.character({"character": "warm", "custom": [5, 5, 5]}) == (3, 0, -2)          # their own is kept but not used
+    assert all(max(abs(v) for v in c[2]) <= surround.MOST_TONE for c in surround.CHARACTERS.values())
+    assert list(surround.CHARACTERS)[0] == "natural" and surround.CHARACTERS["natural"][2] == (0, 0, 0)
+
+    # Changing it while playing: the running carrier is told, by the names the settings use.
+    said = []
+
+    async def run(*command, timeout=None):
+        said.append(command)
+        return 0, ""
+    box = surround.Surround(run, tmp_path)
+    dump = json.dumps([{"id": 71, "type": "PipeWire:Interface:Node", "info": {"props": {"node.name": "soiree_take_2", "media.class": "Stream/Input/Audio"}}}])
+    assert go(box.retone(dump, 2, (4, 0, 2))) is True
+    assert said[-1][:4] == ("pw-cli", "set-param", "71", "Props")
+    assert '"toneLbass:Gain" 4.0' in said[-1][4] and '"toneR:Gain 1" 0.631' in said[-1][4] and '"toneRtreble:Gain" 2.0' in said[-1][4]
+    assert all(('name = %s ' % name.split(":")[0]) in plain for name, _ in surround.tone_controls((1, 2, 3)))    # every name exists in a carrier
+    assert go(box.retone(dump, 5, (4, 0, 2))) is False                                           # no such carrier: it is started again instead
+
+
+def test_the_music_for_hearing_a_character_has_lows_voices_and_highs(tmp_path):
+    np = pytest.importorskip("numpy")
+    import wave
+    path = surround.music(tmp_path / "m.wav")
+    with wave.open(str(path)) as w:
+        assert (w.getnchannels(), w.getframerate()) == (2, 48000) and w.getnframes() == 480000            # ten seconds, so it loops on the beat
+        both = np.frombuffer(w.readframes(w.getnframes()), dtype="<i2").reshape(-1, 2).astype(float)
+    assert 0.45 * 32767 < np.abs(both).max() <= 0.5 * 32767 + 1                                           # room for a lift of 6 dB
+    power, freq = np.abs(np.fft.rfft(both[:, 0])) ** 2, np.fft.rfftfreq(len(both), 1 / 48000)
+    share = lambda low, high: power[(freq >= low) & (freq < high)].sum() / power.sum()
+    assert share(30, 150) > 0.2 and share(150, 1500) > 0.1 and share(5000, 20000) > 0.0005                # each control has something to change
+    assert abs(both[:, 0] - both[:, 1]).mean() > 50                                                       # really stereo
+    assert surround.music(tmp_path / "m.wav") == path
+
+
+def test_each_profile_keeps_its_own_sound_character(tmp_path, monkeypatch):
+    from nokaze_tv import core as c
+    core, ran = make_core(tmp_path, monkeypatch)
+    core.store.data["profiles"] = [{"id": "a", "name": "Ana", "kid": False, "allowed_apps": []}, {"id": "b", "name": "Ben", "kid": True, "allowed_apps": []}]
+    kept = []
+
+    async def keep(plan):
+        kept.append(core.surround.tone)
+    core.surround.keep, core.surround.active = keep, True
+    with pytest.raises(c.Refused):
+        go(core.op_sound_character({"character": "warm"}))                   # nobody is signed in
+    go(core.op_choose_profile({"id": "a"}))
+    assert core.sound_view()["character"] == "natural" and core.sound_view()["custom"] is None and core.surround.tone == (0, 0, 0)
+    go(core.op_sound_character({"character": "cinema"}))
+    assert core.surround.tone == (4, 0, 2) and kept[-1] == (4, 0, 2) and core.sound_view()["name"] == "Cinema"
+    go(core.op_sound_character({"character": "custom"}))                     # their own starts from what was chosen
+    assert core.sound_view()["custom"] == [4, 0, 2] and core.sound_view()["name"] == "Custom" and core.surround.tone == (4, 0, 2)
+    go(core.op_sound_character({"custom": [5, -1, 99]}))
+    assert core.surround.tone == (5, -1, 6) and core.state()["sound"]["tone"] == [5, -1, 6]
+    with pytest.raises(c.Refused):
+        go(core.op_sound_character({"character": "loudest"}))
+    core.profile_id = None                                                   # Ben, a kid, signs in: his own, untouched by Ana's
+    core.profile_id = "b"
+    go(core.apply_sound())
+    assert core.surround.tone == (0, 0, 0) and kept[-1] == (0, 0, 0)
+    go(core.op_sound_character({"character": "night"}))                      # a kid may choose theirs too
+    assert core.surround.tone == (-6, 2, 0)
+    go(core.op_leave_profile({}))
+    assert core.surround.tone == (0, 0, 0)                                   # nobody signed in: as it was made
+    go(core.op_choose_profile({"id": "a"}))
+    assert core.surround.tone == (5, -1, 6) and core.store.profile("b")["sound"] == {"character": "night"}
+    go(core.op_sound_character({"character": "warm"}))
+    assert core.store.profile("a")["sound"] == {"character": "warm", "custom": [5, -1, 6]}      # their own is kept for later
+    core.surround.active = False
+    with pytest.raises(c.Refused):
+        go(core.op_sound_sample({"on": True}))                               # nothing to hear it through

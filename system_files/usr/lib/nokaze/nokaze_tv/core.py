@@ -16,7 +16,7 @@ from urllib.parse import urlsplit
 
 import aiohttp
 
-from . import cdp, hardware, live, parental, phone, refresh, sink, surround, system, tvmode, updates, yuki
+from . import cdp, hardware, live, parental, phone, refresh, sink, surround, system, tone, tvmode, updates, yuki
 from .art import COLLECTIONS, Art
 from .controls import Controls
 from .icons import Icons
@@ -95,6 +95,8 @@ class Core:
         self.watch_next: float | None = None    # when the room is listened to next, to keep the speakers in time
         self.watch_last: dict | None = None     # what the last such look found
         self.keeper: tuple | None = None        # (the speakers it is for, the live.Keeper that decides what to do)
+        self.watch_log: list[dict] = []         # the last looks, for the "What it heard" page
+        self.calling: dict[str, tuple[float, float]] = {}      # Bluetooth speaker -> (when to call it next, how long to wait after that)
         self.front = HOME
         self.jobs: dict[str, float] = {}
         self.installed: set[str] = set()
@@ -233,7 +235,7 @@ class Core:
             "apps": [app_view(a) for a in self.visible_apps()],
             "store": [app_view(a) for a in self.apps()],
             "assistant": self.assistant_view(),
-            "surround": self.surround_view(),
+            "surround": self.surround_view(), "sound": self.sound_view(),
             "running": self.running["app"]["id"] if self.running else None,
             "opening": self.opening, "front": self.front,
             "browser_ready": CHROME in self.installed, "browser_progress": self.jobs.get(CHROME),
@@ -972,6 +974,8 @@ class Core:
                 "playing": self.surround.active, "shape": surround.layout_name(surround.layout(plan["speakers"])) if speakers else None,
                 "fill": fill, "fills": [[k, v["name"]] for k, v in surround.FILLS.items()], "listening": self.listening,
                 "watch": {"on": bool((plan.get("watch") or {}).get("on")), "last": self.watch_last},
+                "correct": bool(plan.get("correct", True)), "corrected": sum(1 for s in plan["speakers"] if s.get("eq")),
+                "complete": surround.ready(plan["speakers"], {s["sink"] for s in plan["speakers"]}), "measured": plan.get("measured"),
                 "mic": {"where": "front" if (plan.get("mic") or {}).get("where") == "front" else "seat",
                         "distance_m": float((plan.get("mic") or {}).get("distance_m") or 2.5)}}
 
@@ -990,7 +994,25 @@ class Core:
                     await self.watch_timing(plan)
                 except Exception:                    # a failed check must never stop the sound being kept up
                     log.exception("Checking the speakers' timing failed.")
+            self.call_speakers(plan)
             await asyncio.sleep(3)
+
+    def call_speakers(self, plan: dict) -> None:
+        """Bluetooth speakers that have a place but aren't connected are called, again and again, so they join by
+        themselves once they are switched on. First every 20 seconds, then less often, every two minutes at most."""
+        if not plan.get("on"):
+            self.calling.clear()
+            return
+        here, now = {s["sink"] for s in self.surround.present}, time.monotonic()
+        for s in plan["speakers"]:
+            address = surround.bluetooth_address(s["sink"])
+            if not address or s["sink"] in here:
+                self.calling.pop(s["sink"], None)
+                continue
+            due, wait = self.calling.get(s["sink"], (now, 20.0))
+            if now >= due:
+                self.calling[s["sink"]] = (now + wait, min(120.0, wait * 1.5))
+                asyncio.ensure_future(system.run("bluetoothctl", "connect", address, timeout=25))
 
     LOOK_EVERY = 30             # seconds between two looks at the room while something plays
 
@@ -1045,6 +1067,12 @@ class Core:
                         self.store.save()
                         await self.surround.keep(plan)
                     said = dict(keeper.said)
+                    entry = {"at": datetime.now().strftime("%H:%M:%S"), "front": round(found.get("front", 0)),
+                             "moves": [[label.get(role, role), by] for role, by in moves]}
+                    for role in rears:
+                        entry[role] = [round(found[role][0], 1), round(found[role][1])] if role in found else None
+                    self.watch_log = (self.watch_log + [entry])[-12:]
+                    log.info("Keeping in time: %s", entry)
                     if "front" not in found:
                         self.watch_says("unclear")
                     elif said:
@@ -1053,6 +1081,13 @@ class Core:
                         self.watch_says("listening")
         if self.watch_last != before:
             await self.push()
+
+    async def op_surround_watch_log(self, a):
+        """The last looks at the room, newest first, for seeing what "Keep in time while playing" made of them."""
+        self.need_admin()
+        plan = self.surround_plan()
+        names = {s["role"]: s.get("label") or s["sink"] for s in plan["speakers"]}
+        return {"looks": list(reversed(self.watch_log)), "names": names, "target": round(2 * surround.seat_ms(plan.get("mic")), 1)}
 
     async def op_surround_mic_place(self, a):
         """Where the microphone stands: at the seat, or by the TV with the seat so many metres away."""
@@ -1115,6 +1150,7 @@ class Core:
                            "volume": (old or {}).get("volume", 1.0), "pair": two and bool(a.get("pair")),
                            "swap": two and bool((old or {}).get("swap")), "sub": role != "sub" and bool((old or {}).get("sub"))}]
         plan["speakers"] = surround.shift(new, "", 0)
+        plan.pop("measured", None)              # other speakers or places: it has to be measured again
         if not new:
             plan["on"] = False
         await self.surround_changed()
@@ -1242,15 +1278,82 @@ class Core:
             raise Refused(str(e)) from e
         finally:
             self.listening = None
-        plan["speakers"] = got["speakers"]
+        speakers, quiet = got["speakers"], []
+        at_seat = (plan.get("mic") or {}).get("where") != "front"       # by the TV the front sounds louder than it is at the seat
+        noisy = set(got.get("noisy") or ())
+        if got["curves"]:                       # a speaker that was only ever heard through other noise keeps what it had
+            clean = {k: v for k, v in got["curves"].items() if k not in noisy}
+            speakers, quiet = tone.tune(speakers, clean, {k: v for k, v in got["levels"].items() if k in clean},
+                                        set_loudness=at_seat and not noisy, unsure=got.get("unsure"))
+        plan["speakers"] = speakers
         if got["late_ms"] is not None:
             plan["late_ms"] = got["late_ms"]
+        plan["measured"] = {"at": datetime.now().strftime("%d %b, %H:%M"), "heard": len(got["heard"]), "of": len(plan["speakers"])}
         await self.surround_changed()
         slowest = max(got["heard"].values())
-        return {"late": surround.lateness(plan), "speakers": [
+
+        def biggest(s):
+            """The strongest thing room correction does to a speaker, for telling the owner."""
+            eq = s.get("eq") or []
+            return max(eq, key=lambda f: abs(f[2])) if s["sink"] in got["curves"] and eq else None
+        return {"late": surround.lateness(plan), "loudness_set": at_seat and bool(got["levels"]) and not noisy, "noise": bool(noisy), "speakers": [
             {"label": s.get("label") or s["sink"], "heard": s["sink"] in got["heard"], "delay_ms": s["delay_ms"],
              "was_off_ms": slowest - got["heard"][s["sink"]] if s["sink"] in got["heard"] else None,
-             "changed_ms": s["delay_ms"] - before[s["sink"]]} for s in plan["speakers"]]}
+             "changed_ms": s["delay_ms"] - before[s["sink"]], "volume": s.get("volume", 1.0), "too_quiet": s["sink"] in quiet,
+             "sounded": s["sink"] in got["curves"], "noisy": s["sink"] in noisy,
+             "filters": len(s.get("eq") or []) if s["sink"] in got["curves"] and s["sink"] not in noisy else None,
+             "biggest": biggest(s)} for s in plan["speakers"]]}
+
+    async def op_surround_correct(self, a):
+        """Room correction on or off. What was measured is kept either way."""
+        self.need_admin()
+        self.surround_plan()["correct"] = bool(a.get("on"))
+        await self.surround_changed()
+
+    # Sound character: how the set sounds, to each profile's own taste. See surround.py.
+
+    def sound_view(self) -> dict:
+        mine = (self.profile or {}).get("sound") or {}
+        chosen = mine.get("character") if mine.get("character") in surround.CHARACTERS or mine.get("character") == "custom" else "natural"
+        player = self.surround.player
+        return {"character": chosen, "name": "Custom" if chosen == "custom" else surround.CHARACTERS[chosen][0],
+                "custom": surround.clean_tone(mine.get("custom") or []) if "custom" in mine else None,
+                "tone": list(surround.character({**mine, "character": chosen})), "most": surround.MOST_TONE,
+                "characters": [[k, v[0], v[1], list(v[2])] for k, v in surround.CHARACTERS.items()],
+                "sample": bool(self.surround.sampling and player and not player.done())}
+
+    async def apply_sound(self) -> None:
+        """Whoever is watching now hears their own sound character."""
+        self.surround.tone = surround.character((self.profile or {}).get("sound"))
+        if self.surround.active:
+            await self.surround.keep(self.surround_plan())
+
+    async def op_sound_character(self, a):
+        """One of the ready-made characters, or the profile's own: {"character": ..} or {"custom": [bass, voices, treble]}."""
+        me = self.profile
+        if not me:
+            raise Refused("Choose a profile first.")
+        mine = dict(me.get("sound") or {})
+        if "custom" in a:
+            mine["character"], mine["custom"] = "custom", surround.clean_tone(a["custom"])
+        elif a.get("character") == "custom":
+            mine.setdefault("custom", list(surround.character(mine)))      # the first time, it starts from what was chosen
+            mine["character"] = "custom"
+        elif a.get("character") in surround.CHARACTERS:
+            mine["character"] = a["character"]
+        else:
+            raise Refused("That sound character doesn't exist.")
+        me["sound"] = mine
+        self.store.save()
+        await self.apply_sound()
+
+    async def op_sound_sample(self, a):
+        """A short piece of music for hearing a sound character, on or off."""
+        if not a.get("on"):
+            return await self.surround.stop_sound()
+        if not self.surround.active:
+            raise Refused("Turn surround sound on first. The sound character is part of it.")
+        await self.surround.demo()
 
     async def op_find_speakers(self, a):
         self.need_admin()
@@ -1260,6 +1363,7 @@ class Core:
         self.need_admin()
         if not await system.bluetooth_pair(str(a["mac"])):
             raise Refused("It didn't pair. Put the speaker in pairing mode, keep it close, then try again.")
+        await system.run("bluetoothctl", "trust", str(a["mac"]), timeout=8)       # so it may come back by itself later
 
     async def loop_slow(self) -> None:
         """Every 15 seconds: network. Every few hours: artwork and update status."""
@@ -1491,10 +1595,13 @@ class Core:
         if target["id"] != self.profile_id:
             await self.close_app()
         self.profile_id = target["id"]
+        await self.apply_sound()
 
     async def op_leave_profile(self, a):
         await self.close_app()
         self.profile_id = None
+        await self.surround.stop_sound()
+        await self.apply_sound()
 
     def clean_profile(self, a: dict, old: dict) -> dict:
         p = dict(old)
