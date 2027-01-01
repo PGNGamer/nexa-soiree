@@ -248,6 +248,18 @@ async def main():
     fill = surround.FILLS["effect"]["delay"] * 1000
     heard = await box.listen("room:monitor_FL")
     first = live.measure(*heard, fill) if heard else {}
+    if not first:                               # for reading: why nothing came of it on this version
+        try:
+            import numpy
+            print(f"SOUND (listening) numpy {numpy.__version__}, heard {'nothing' if heard is None else [len(h) for h in heard]}", flush=True)
+        except ImportError as e:
+            print(f"SOUND (listening) no numpy: {e}", flush=True)
+        for extra in (["--channel-map", "AUX0,AUX1,AUX2"], []):
+            print("SOUND (recording by hand)", extra, await system.run("timeout", "2", "pw-record", "--target", "0", "--channels", "3", *extra, "--rate", "48000",
+                                                                       "--format", "s32", str(WORK / "by-hand.wav"), timeout=10), flush=True)
+        if heard:
+            import numpy as np
+            print("SOUND (levels)", [float(np.max(np.abs(h))) for h in heard], flush=True)
     plan["speakers"] = [dict(s, delay_ms=s["delay_ms"] + 30) if s["sink"] == "rear_l" else s for s in plan["speakers"]]
     await box.keep(plan)
     await asyncio.sleep(3)
