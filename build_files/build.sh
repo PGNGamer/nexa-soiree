@@ -1,5 +1,5 @@
 #!/bin/bash
-# Turns plain Fedora into Nokaze Soirée. Runs once, inside the image build.
+# Turns plain Fedora into Kuraboshi Soirée. Runs once, inside the image build.
 set -euxo pipefail
 gpu=${1:-standard}
 fedora=$(rpm -E %fedora)
@@ -80,7 +80,7 @@ for group in input video render audio; do id -nG nokaze | grep -qw "$group"; don
 sed -i -e "s|^PRETTY_NAME=.*|PRETTY_NAME=\"$name\"|" \
        -e 's|^DEFAULT_HOSTNAME=.*|DEFAULT_HOSTNAME="soiree"|' \
        -e '/^VARIANT=/d;/^VARIANT_ID=/d;/^LOGO=/d;/^HOME_URL=/d;/^SUPPORT_URL=/d;/^BUG_REPORT_URL=/d' /usr/lib/os-release
-echo 'VARIANT_ID=nokaze-soiree' >> /usr/lib/os-release
+echo 'VARIANT_ID=kuraboshi-soiree' >> /usr/lib/os-release
 
 # Keep our own name on the network instead of one the router hands out
 install -d /usr/lib/NetworkManager/conf.d

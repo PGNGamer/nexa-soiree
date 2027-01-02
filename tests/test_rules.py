@@ -238,13 +238,14 @@ def test_company_name_is_not_on_any_screen():
     """Only the logo shows. "Nokaze TV" in the code is swapped for the product name."""
     import re
     here = Path(art.__file__).parent
-    assert "Nokaze" not in json.loads((here / "product.json").read_text())["name"]
-    for f in (here / "art").glob("*.json"):
-        assert "Nokaze" not in f.read_text()
-    for f in [*(here / "web").rglob("*.html"), here / "web/remote/remote.js"]:
-        assert "Nokaze" not in f.read_text(), f
     code = re.sub(r"/\*.*?\*/", "", (here / "web/tv/app.js").read_text(), flags=re.S)
-    assert "Nokaze" not in code.replace("Nokaze TV", "")
+    for company in ("Nokaze", "Kuraboshi"):        # its earlier name and the one it has now
+        assert company not in json.loads((here / "product.json").read_text())["name"]
+        for f in (here / "art").glob("*.json"):
+            assert company not in f.read_text()
+        for f in [*(here / "web").rglob("*.html"), here / "web/remote/remote.js"]:
+            assert company not in f.read_text(), f
+        assert company not in code.replace("Nokaze TV", "")
 
 
 def test_reads_hdr_from_the_tv():
