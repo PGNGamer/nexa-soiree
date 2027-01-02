@@ -1,4 +1,4 @@
-name: Build Nokaze Soirée
+name: Build Kuraboshi Soirée
 
 on:
   push:
@@ -149,14 +149,14 @@ jobs:
           iso=$(find output -name '*.iso' | head -1)
           test -s "$iso"
           mkdir -p done
-          mv "$iso" done/nokaze-soiree-${{ matrix.gpu }}.iso
+          mv "$iso" done/kuraboshi-soiree-${{ matrix.gpu }}.iso
           rm -rf output
           cd done && sha256sum ./*.iso > SHA256SUMS
       - name: Save the installer
         if: inputs.installer
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: nokaze-soiree-installer-${{ matrix.gpu }}
+          name: kuraboshi-soiree-installer-${{ matrix.gpu }}
           path: done
           compression-level: 0
           retention-days: 7

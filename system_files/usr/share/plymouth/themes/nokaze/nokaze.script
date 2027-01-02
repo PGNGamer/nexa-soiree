@@ -1,4 +1,4 @@
-# Nokaze boot screen: the logo fades in on black with a thin progress line below.
+# Kuraboshi boot screen: the logo fades in on black with a thin progress line below.
 # The home screen opens on the same picture, so start-up looks like one step.
 #
 # The line while starting: Plymouth guesses progress from how long the last

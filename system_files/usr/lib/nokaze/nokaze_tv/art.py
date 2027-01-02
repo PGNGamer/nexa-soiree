@@ -116,7 +116,7 @@ class Art:
         self.folder.mkdir(parents=True, exist_ok=True)
         added = 0
         timeout = aiohttp.ClientTimeout(total=60)
-        headers = {"User-Agent": "NokazeTV/1.0 (home screen artwork)"}
+        headers = {"User-Agent": "KuraboshiTV/1.0 (home screen artwork)"}
         async with aiohttp.ClientSession(timeout=timeout, headers=headers, trust_env=True) as s:
             ids: list[tuple[int, str]] = []
             wanted = [self.collection] if self.collection != "all" else \
